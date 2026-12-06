@@ -159,7 +159,8 @@ public class BotService extends Service {
     }
 
     // recent block samples for velocity estimates
-    private final float[] histT = new float[6], histX = new float[6], histY = new float[6];
+    private final float[] histT = new float[8], histX = new float[8], histY = new float[8];
+    private float lastTapT = -9;               // frame time of our last tap
     private int histN = 0;
     private long t0 = 0;
 
@@ -189,49 +190,55 @@ public class BotService extends Service {
                 }
             }
             int minSamples = (int) (w * w * 0.004f / (STEP * STEP));
-            if (n < minSamples) { histN = 0; post("Looking for the block…", -1, -1, -1); return; }
+            if (n < minSamples) { histN = 0; lastTapT = -9; post("Looking for the block…", -1, -1, -1); return; }
             float bx = (float) sx / n, by = (float) sy / n - bias;
 
-            // 2. velocities from the last few samples (gravity-corrected for vy)
+            // 2. velocities: fit y = y0 + v*t + G*t^2/2 to samples taken after our last tap took effect
             pushHist(t, bx, by);
             float G = G_W * w, V = V_W * w;
-            float vx = VX_W * w * dir, vy = 0;
+            float vx = VX_W * w * dir;
             if (histN >= 3) {
-                float dtAll = histT[histN - 1] - histT[0];
+                float dtAll = histT[histN - 1] - histT[histN - 3];   // short window so a wall bounce shows up fast
                 if (dtAll > 0.01f) {
-                    float mvx = (histX[histN - 1] - histX[0]) / dtAll;
+                    float mvx = (histX[histN - 1] - histX[histN - 3]) / dtAll;
                     if (Math.abs(mvx) > 0.15f * w) { dir = mvx > 0 ? 1 : -1; vx = mvx; }
                 }
-                // use only the last 3 samples for vy so a recent tap doesn't smear it
-                int k = histN - 3;
-                float ta = histT[k], tb = histT[histN - 1];
-                if (tb - ta > 0.008f) {
-                    float ya = histY[k] - 0.5f * G * ta * ta, yb = histY[histN - 1] - 0.5f * G * tb * tb;
-                    float a = (yb - ya) / (tb - ta);           // velocity at time 0 of the corrected line
-                    vy = a + G * t;                            // velocity now
-                }
-            } else { post("Tracking…", bx, by, -1); return; }
-
-            long now = SystemClock.uptimeMillis();
-            if (now - lastTap < COOLDOWN_MS) { post("Running · taps " + taps, bx, by, -1); return; }
+            }
+            // times relative to now keep the numbers small (float precision)
+            float after = lastTapT + LATENCY + 0.02f;
+            int m = 0; float su = 0, sz = 0;
+            for (int i = 0; i < histN; i++) if (histT[i] > after) {
+                float u = histT[i] - t;
+                m++; su += u; sz += histY[i] - 0.5f * G * u * u;
+            }
+            if (m < 3 || t - lastTapT < COOLDOWN_MS / 1000f) { post("Running · taps " + taps, bx, by, -1); return; }
+            float mu = su / m, mz = sz / m, num = 0, den = 0;
+            for (int i = 0; i < histN; i++) if (histT[i] > after) {
+                float u = histT[i] - t, du = u - mu;
+                num += du * (histY[i] - 0.5f * G * u * u - mz);
+                den += du * du;
+            }
+            if (den <= 0) return;
+            float vy = num / den;                 // vertical speed now
+            float ycur = mz - vy * mu;            // smoothed position now (fit evaluated at u = 0)
 
             // 3. plan
             Planner pl = planner;
             pl.setup(w, top, bottom, G, V, Math.abs(vx), dir, bx, readSpikes(w, false), readSpikes(w, true));
             int latSteps = Math.round(LATENCY / Planner.DT);
             int slack = Math.round(0.05f / Planner.DT);
-            boolean waitOk = pl.feasible(by, vy, latSteps + slack);
+            boolean waitOk = pl.feasible(ycur, vy, latSteps + slack);
             boolean tap;
             String why;
             if (waitOk) { tap = false; why = "safe"; }
-            else if (pl.feasibleTapAt(by, vy, latSteps)) { tap = true; why = "tap"; }
+            else if (pl.feasibleTapAt(ycur, vy, latSteps)) { tap = true; why = "tap"; }
             else {
                 // no safe plan found: best effort, keep it in the middle of the play area
-                tap = by + vy * LATENCY > (top + bottom) / 2f && vy > -0.1f * w;
+                tap = ycur + vy * LATENCY > (top + bottom) / 2f && vy > -0.1f * w;
                 why = "no safe path";
             }
             if (tap) {
-                lastTap = now;
+                lastTapT = t;
                 taps++;
                 main.post(() -> TapAccessibility.tap(realW / 2f, realH * 0.6f));
             }
@@ -282,9 +289,9 @@ public class BotService extends Service {
         void setup(int w, int top, int bottom, float G, float V, float vx, int dir, float x0,
                    float[] leftSpikes, float[] rightSpikes) {
             this.G = G; this.V = V; this.top = top; this.bottom = bottom;
-            r = w * 0.072f;                                  // block as a circle (rotating square) + margin
-            yMin = top + r * 0.95f;
-            yMax = bottom - r * 0.95f;
+            r = w * 0.086f;                                  // block as a circle covering its rotating corners + margin
+            yMin = top + r + 2;
+            yMax = bottom - r - 2;
             float bounce = w * 0.065f;                       // centre-to-wall distance when it bounces
             float x = x0; int d = dir; boolean bounced = false;
             float maxDepthTarget = maxDepth(d > 0 ? rightSpikes : leftSpikes);
@@ -384,7 +391,7 @@ public class BotService extends Service {
             if (b < 0 || b >= memoRows) return false;
             int idx = k * memoRows + b;
             if (memo[idx] != 0) return memo[idx] == 1;
-            boolean ok = search(k, y, -V, k + Math.round(COOLDOWN / DT));
+            boolean ok = search(k, y, -V, k + Math.round((COOLDOWN + 0.05f) / DT));   // follow-up taps we can really manage
             memo[idx] = (byte) (ok ? 1 : 2);
             return ok;
         }
@@ -469,7 +476,7 @@ public class BotService extends Service {
         runBtn.setOnClickListener(v -> {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
-            if (running) { top = -1; histN = 0; t0 = 0; taps = 0; }
+            if (running) { top = -1; histN = 0; t0 = 0; taps = 0; lastTapT = -9; }
             else status.setText("Stopped");
         });
         // ▲ = fly higher (tap earlier), ▼ = fly lower (tap later)
