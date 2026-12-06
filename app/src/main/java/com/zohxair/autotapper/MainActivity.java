@@ -29,11 +29,12 @@ public class MainActivity extends Activity {
         t.setText("Auto Tapper\n\n"
                 + "1. Tap Start and allow each permission it asks for "
                 + "(display over other apps, accessibility, screen capture). For screen capture choose Entire screen.\n"
-                + "2. Open your game. Drag the red W circle onto the spot to watch, "
-                + "and the green T circle onto the spot to tap.\n"
-                + "3. Tap SET to save the colour under W right now.\n"
-                + "4. Tap ARM. When that colour changes, it taps T once and disarms.\n"
-                + "5. X closes it.\n");
+                + "2. Open your game. Tap + to add tap spots (up to 20) and drag each one where you want it. "
+                + "- removes the last one.\n"
+                + "3. Tap SET to save the colour under every spot right now.\n"
+                + "4. Tap ARM. Whenever a spot's colour changes, that spot is tapped once. "
+                + "It taps again only after the colour goes back to the saved colour and changes again.\n"
+                + "5. STOP pauses, X closes.\n");
         root.addView(t);
 
         Button start = new Button(this);

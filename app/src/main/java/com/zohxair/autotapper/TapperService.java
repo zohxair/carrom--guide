@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -33,9 +34,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 public class TapperService extends Service {
-    private static final int THRESHOLD = 60;   // how different the colour must be (sum of R,G,B differences)
+    private static final int THRESHOLD = 60;     // how different a colour must be (sum of R,G,B differences)
+    private static final int MAX_SPOTS = 20;
+    private static final long TAP_GAP_MS = 70;   // spacing between queued taps so they don't cancel each other
 
     private WindowManager wm;
     private float density;
@@ -46,20 +51,18 @@ public class TapperService extends Service {
     private ImageReader reader;
     private HandlerThread thread;
 
-    private Marker watch, target;
+    private final List<Spot> spots = new ArrayList<>();   // only changed on the main thread
+    private volatile Spot[] snapshot = new Spot[0];      // read by the capture thread
     private LinearLayout panel;
     private WindowManager.LayoutParams panelLp;
-    private View savedSwatch, liveSwatch;
     private TextView status;
     private Button armBtn;
 
-    private volatile int watchX, watchY;
-    private volatile int liveColour;
     private volatile boolean haveFrame = false;
-    private volatile int baseColour;
-    private boolean baseSet = false;
     private volatile boolean armed = false;
-    private long lastUiUpdate = 0;
+    private boolean baseSet = false;
+    private long nextTapAt = 0;
+    private int tapCount = 0;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -70,7 +73,8 @@ public class TapperService extends Service {
 
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
-        buildOverlay();
+        buildPanel();
+        addSpot();
 
         MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         int code = intent.getIntExtra("code", 0);
@@ -94,40 +98,52 @@ public class TapperService extends Service {
         return START_NOT_STICKY;
     }
 
+    // ---- capture thread ----
     private void onFrame(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
         try {
-            int x = watchX, y = watchY;
-            if (x < 0 || y < 0 || x >= img.getWidth() || y >= img.getHeight()) return;
             Image.Plane plane = img.getPlanes()[0];
             ByteBuffer buf = plane.getBuffer();
-            int off = y * plane.getRowStride() + x * plane.getPixelStride();
-            int c = Color.rgb(buf.get(off) & 0xff, buf.get(off + 1) & 0xff, buf.get(off + 2) & 0xff);
-            liveColour = c;
+            int rs = plane.getRowStride(), ps = plane.getPixelStride();
+            int w = img.getWidth(), h = img.getHeight();
+            for (Spot s : snapshot) {
+                int x = s.x, y = s.y;
+                if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                int off = y * rs + x * ps;
+                int c = Color.rgb(buf.get(off) & 0xff, buf.get(off + 1) & 0xff, buf.get(off + 2) & 0xff);
+                s.live = c;
+                if (!armed) continue;
+                boolean changed = diff(c, s.base) > THRESHOLD;
+                if (s.ready && changed) {
+                    s.ready = false;                 // tap once, then wait for the colour to return
+                    main.post(() -> queueTap(s));
+                } else if (!s.ready && !changed) {
+                    s.ready = true;                  // back to the saved colour: re-arm this spot
+                }
+            }
             haveFrame = true;
-
-            if (armed && diff(c, baseColour) > THRESHOLD) {
-                armed = false;
-                main.post(this::fire);
-            }
-            long now = System.currentTimeMillis();
-            if (now - lastUiUpdate > 200) {
-                lastUiUpdate = now;
-                main.post(() -> liveSwatch.setBackgroundColor(c));
-            }
         } finally {
             img.close();
         }
     }
 
-    private void fire() {
-        int[] t = target.centre();
-        boolean ok = TapAccessibility.tap(t[0], t[1]);
-        status.setText(ok ? "Tapped!" : "Tap failed: turn Accessibility on");
-        armBtn.setText("ARM");
-        // keep markers untouchable a moment so the tap lands on the game, then make them draggable again
-        main.postDelayed(() -> { watch.setTouchable(true); target.setTouchable(true); }, 300);
+    // ---- main thread ----
+    private void queueTap(Spot s) {
+        if (!armed) return;
+        long now = SystemClock.uptimeMillis();
+        long at = Math.max(now, nextTapAt);
+        nextTapAt = at + TAP_GAP_MS;
+        int x = s.x, y = s.y;
+        main.postAtTime(() -> {
+            if (!armed) return;
+            if (TapAccessibility.tap(x, y)) {
+                tapCount++;
+                status.setText("Armed · taps: " + tapCount + " (last: spot " + s.number + ")");
+            } else {
+                status.setText("Tap failed: turn Auto Tapper on in Accessibility");
+            }
+        }, at);
     }
 
     private static int diff(int a, int b) {
@@ -135,19 +151,30 @@ public class TapperService extends Service {
                 + Math.abs(Color.blue(a) - Color.blue(b));
     }
 
-    private void updateWatchPoint() {
-        int[] c = watch.centre();
-        watchX = c[0];
-        watchY = c[1];
+    private void refreshSnapshot() { snapshot = spots.toArray(new Spot[0]); }
+
+    private void addSpot() {
+        if (spots.size() >= MAX_SPOTS) { toast("Max " + MAX_SPOTS + " spots"); return; }
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        int n = spots.size();
+        int cx = m.widthPixels / 2 + ((n % 3) - 1) * (int) (70 * density);
+        int cy = m.heightPixels / 2 + ((n / 3) % 4 - 1) * (int) (70 * density);
+        spots.add(new Spot(this, n + 1, cx, cy));
+        refreshSnapshot();
+        baseSet = false;
+        status.setText(spots.size() + " spot(s). Place them, then SET");
     }
 
-    private void buildOverlay() {
-        DisplayMetrics m = getResources().getDisplayMetrics();
-        watch = new Marker(this, Color.RED, "W", m.widthPixels / 3, m.heightPixels / 2);
-        target = new Marker(this, Color.GREEN, "T", m.widthPixels * 2 / 3, m.heightPixels / 2);
-        watch.onMoved = this::updateWatchPoint;
-        main.postDelayed(this::updateWatchPoint, 300);
+    private void removeSpot() {
+        if (spots.isEmpty()) return;
+        spots.remove(spots.size() - 1).remove();
+        refreshSnapshot();
+        status.setText(spots.size() + " spot(s)");
+    }
 
+    private void setAllTouchable(boolean t) { for (Spot s : spots) s.setTouchable(t); }
+
+    private void buildPanel() {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(Color.argb(220, 20, 20, 20));
@@ -164,53 +191,46 @@ public class TapperService extends Service {
         handle.setTextSize(22);
         row.addView(handle);
 
-        int sw = (int) (22 * density);
-        savedSwatch = new View(this);
-        savedSwatch.setBackgroundColor(Color.DKGRAY);
-        row.addView(savedSwatch, new LinearLayout.LayoutParams(sw, sw));
-        liveSwatch = new View(this);
-        liveSwatch.setBackgroundColor(Color.DKGRAY);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(sw, sw);
-        lp2.leftMargin = (int) (4 * density);
-        row.addView(liveSwatch, lp2);
-
+        Button add = button("+");
+        Button del = button("−");
         Button set = button("SET");
         armBtn = button("ARM");
         Button close = button("X");
-        row.addView(set);
-        row.addView(armBtn);
-        row.addView(close);
+        row.addView(add); row.addView(del); row.addView(set); row.addView(armBtn); row.addView(close);
         panel.addView(row);
 
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
-        status.setText("Place W and T, then SET");
         panel.addView(status);
 
+        add.setOnClickListener(v -> { if (!armed) addSpot(); });
+        del.setOnClickListener(v -> { if (!armed) removeSpot(); });
         set.setOnClickListener(v -> {
             if (armed) return;
-            updateWatchPoint();
-            if (!haveFrame) { toast("No screen image yet. Scroll or wait a second and try again"); return; }
-            baseColour = liveColour;
-            baseSet = true;
-            savedSwatch.setBackgroundColor(baseColour);
-            status.setText("Colour saved. Tap ARM");
+            if (spots.isEmpty()) { toast("Add a spot with +"); return; }
+            for (Spot s : spots) s.updatePos();
+            if (!haveFrame) { toast("No screen image yet. Wait a second and try again"); return; }
+            // give the capture thread a moment to read the new positions, then save colours
+            main.postDelayed(() -> {
+                for (Spot s : spots) { s.base = s.live; s.ready = true; s.invalidate(); }
+                baseSet = true;
+                status.setText("Colours saved for " + spots.size() + " spot(s). Tap ARM");
+            }, 250);
         });
         armBtn.setOnClickListener(v -> {
             if (armed) {
                 armed = false;
                 armBtn.setText("ARM");
-                watch.setTouchable(true);
-                target.setTouchable(true);
-                status.setText("Stopped");
+                setAllTouchable(true);
+                status.setText("Stopped · taps: " + tapCount);
                 return;
             }
             if (!baseSet) { toast("Tap SET first"); return; }
-            updateWatchPoint();
-            watch.setTouchable(false);
-            target.setTouchable(false);
+            for (Spot s : spots) s.ready = true;
+            tapCount = 0;
+            setAllTouchable(false);
             armBtn.setText("STOP");
-            status.setText("Armed: watching…");
+            status.setText("Armed: watching " + spots.size() + " spot(s)…");
             armed = true;
         });
         close.setOnClickListener(v -> stopSelf());
@@ -246,7 +266,7 @@ public class TapperService extends Service {
         b.setBackgroundColor(Color.TRANSPARENT);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        int p = (int) (10 * density);
+        int p = (int) (9 * density);
         b.setPadding(p, 0, p, 0);
         return b;
     }
@@ -271,33 +291,37 @@ public class TapperService extends Service {
     @Override
     public void onDestroy() {
         armed = false;
+        snapshot = new Spot[0];
         if (display != null) display.release();
         if (projection != null) projection.stop();
         if (reader != null) reader.close();
         if (thread != null) thread.quitSafely();
-        if (watch != null) watch.remove();
-        if (target != null) target.remove();
+        for (Spot s : spots) s.remove();
+        spots.clear();
         if (panel != null) wm.removeView(panel);
         super.onDestroy();
     }
 
-    /** A draggable ring marker. Its centre is left empty so it never covers the watched pixel. */
-    private class Marker extends View {
+    /** A draggable numbered ring. It watches the pixel at its centre and taps there. The centre is left empty. */
+    private class Spot extends View {
+        final int number;
         final WindowManager.LayoutParams lp;
         final int size;
         final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final String label;
-        Runnable onMoved;
+        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        volatile int x = -1, y = -1;
+        volatile int live, base;
+        volatile boolean ready = true;
 
-        Marker(Context c, int colour, String label, int cx, int cy) {
+        Spot(Context c, int number, int cx, int cy) {
             super(c);
-            this.label = label;
+            this.number = number;
             size = (int) (56 * density);
-            ring.setColor(colour);
+            ring.setColor(Color.GREEN);
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(3 * density);
-            text.setColor(colour);
+            text.setColor(Color.GREEN);
             text.setTextSize(13 * density);
             text.setFakeBoldText(true);
             lp = new WindowManager.LayoutParams(size, size,
@@ -309,6 +333,7 @@ public class TapperService extends Service {
             lp.x = cx - size / 2;
             lp.y = cy - size / 2;
             wm.addView(this, lp);
+            main.postDelayed(this::updatePos, 200);
         }
 
         @Override
@@ -319,7 +344,12 @@ public class TapperService extends Service {
             c.drawLine(h, h + gap, h, h + r, ring);
             c.drawLine(h - r, h, h - gap, h, ring);
             c.drawLine(h + gap, h, h + r, h, ring);
-            c.drawText(label, 4 * density, 14 * density, text);
+            c.drawText(String.valueOf(number), 3 * density, 14 * density, text);
+            if (baseSet) {   // small square in the corner showing this spot's saved colour
+                fill.setColor(base);
+                float q = 9 * density;
+                c.drawRect(size - q - 2 * density, 2 * density, size - 2 * density, 2 * density + q, fill);
+            }
         }
 
         float sx, sy; int ox, oy;
@@ -332,15 +362,17 @@ public class TapperService extends Service {
                 lp.y = oy + (int) (e.getRawY() - sy);
                 wm.updateViewLayout(this, lp);
             } else if (e.getAction() == MotionEvent.ACTION_UP) {
-                main.postDelayed(() -> { if (onMoved != null) onMoved.run(); }, 50);
+                main.postDelayed(this::updatePos, 50);
+                if (baseSet) { baseSet = false; status.setText("Spot moved: tap SET again"); invalidate(); }
             }
             return true;
         }
 
-        int[] centre() {
+        void updatePos() {
             int[] loc = new int[2];
             getLocationOnScreen(loc);
-            return new int[]{loc[0] + size / 2, loc[1] + size / 2};
+            x = loc[0] + size / 2;
+            y = loc[1] + size / 2;
         }
 
         void setTouchable(boolean t) {
