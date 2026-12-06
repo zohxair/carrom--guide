@@ -60,12 +60,13 @@ public class BotService extends Service {
 
     private int realW, realH;                 // real screen size
     private volatile boolean running = false;
-    private volatile int offset = 40;         // capture px: tap when block is this far below the target (bigger = flies lower)
+    private volatile int offset = 24;         // capture px: tap when block is this far below the target (bigger = flies lower)
     private int top = -1, bottom = -1;        // red limit lines (capture px)
 
     // tracking state (capture thread)
     private float prevX = -1, prevY = -1;
     private long prevT = 0;
+    private float vyS = 0;                      // smoothed vertical speed (capture px/s, + = falling)
     private int dir = 1;                       // +1 heading right, -1 heading left
     private long lastTap = 0;
     private int taps = 0;
@@ -155,7 +156,7 @@ public class BotService extends Service {
                 }
             }
             int minSamples = (int) (w * w * 0.004f / (STEP * STEP));   // block is roughly 11% of screen width
-            if (n < minSamples) { prevX = -1; post("Looking for the block…", -1, -1, -1); return; }
+            if (n < minSamples) { prevX = -1; vyS = 0; post("Looking for the block…", -1, -1, -1); return; }
             float bx = (float) sx / n, by = (float) sy / n;
             int half = (int) (w * 0.075f);   // block half-size incl. rotation (measured size jumps around with its trail)
 
@@ -166,13 +167,15 @@ public class BotService extends Service {
                 float dx = bx - prevX;
                 if (Math.abs(dx) > 1) dir = dx > 0 ? 1 : -1;
                 vy = (by - prevY) / dt;
+                vyS = 0.6f * vy + 0.4f * vyS;
             }
+            vy = vyS;
             prevX = bx; prevY = by; prevT = t;
 
             // 3. spikes on the wall we're heading to -> safe gap
             int wallX = dir > 0 ? w - 3 : 2;
             int pad = half + (int) (h * 0.008f);
-            int lo = top + pad, hi = bottom - pad;
+            int lo = top + pad, hi = bottom - pad - (int) (h * 0.03f);   // extra room above the bottom line
             int bestLo = lo, bestHi = hi; float bestScore = Float.MAX_VALUE;
             int gapStart = lo;
             boolean inSpike = false; int spikeStart = 0;
@@ -196,9 +199,13 @@ public class BotService extends Service {
             float tapLine = Math.min(target + offset, hi);
             tapLine = Math.max(tapLine, lo + offset * 0.3f);
 
-            // 4. tap
+            // 4. tap, judging by where the block will be when the tap actually reaches the game
+            final float lat = 0.13f;                         // capture + tap + game reaction, seconds
+            float predY = by + vy * lat;
+            float predBottom = maxY + vy * lat;              // block's lower edge (trail is above it while falling)
+            boolean floorDanger = predBottom > bottom - h * 0.035f;
             long now = SystemClock.uptimeMillis();
-            if (by > tapLine && vy > -80 && now - lastTap > COOLDOWN_MS) {
+            if ((predY > tapLine || floorDanger) && vy > -80 && now - lastTap > COOLDOWN_MS) {
                 lastTap = now;
                 taps++;
                 main.post(() -> TapAccessibility.tap(realW / 2f, realH * 0.6f));
@@ -274,7 +281,7 @@ public class BotService extends Service {
         runBtn.setOnClickListener(v -> {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
-            if (running) { top = -1; prevX = -1; taps = 0; }
+            if (running) { top = -1; prevX = -1; vyS = 0; taps = 0; }
             else status.setText("Stopped");
         });
         // ▲ = fly higher (tap earlier), ▼ = fly lower (tap later)
