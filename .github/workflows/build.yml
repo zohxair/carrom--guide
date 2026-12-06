@@ -11,10 +11,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: gradle assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk CarromGuide.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk AutoTapper.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Carrom Guide
-          files: CarromGuide.apk
+          name: Auto Tapper
+          files: AutoTapper.apk
           make_latest: true

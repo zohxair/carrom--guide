@@ -1,0 +1,76 @@
+package com.zohxair.autotapper;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class MainActivity extends Activity {
+    private static final int REQ_CAPTURE = 1;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        int p = (int) (24 * getResources().getDisplayMetrics().density);
+        root.setPadding(p, p, p, p);
+
+        TextView t = new TextView(this);
+        t.setTextSize(16);
+        t.setText("Auto Tapper\n\n"
+                + "1. Tap Start and allow each permission it asks for "
+                + "(display over other apps, accessibility, screen capture). For screen capture choose Entire screen.\n"
+                + "2. Open your game. Drag the red W circle onto the spot to watch, "
+                + "and the green T circle onto the spot to tap.\n"
+                + "3. Tap SET to save the colour under W right now.\n"
+                + "4. Tap ARM. When that colour changes, it taps T once and disarms.\n"
+                + "5. X closes it.\n");
+        root.addView(t);
+
+        Button start = new Button(this);
+        start.setText("Start");
+        start.setOnClickListener(v -> begin());
+        root.addView(start);
+        setContentView(root);
+    }
+
+    private void begin() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Allow 'Display over other apps', then come back and tap Start", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        if (TapAccessibility.instance == null) {
+            Toast.makeText(this, "Turn on Auto Tapper under Installed apps, then come back and tap Start", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (req != REQ_CAPTURE) return;
+        if (result != RESULT_OK || data == null) {
+            Toast.makeText(this, "Screen capture is needed to see colours", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i = new Intent(this, TapperService.class);
+        i.putExtra("code", result);
+        i.putExtra("data", data);
+        startForegroundService(i);
+        finish();
+    }
+}

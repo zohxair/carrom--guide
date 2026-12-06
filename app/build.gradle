@@ -1,13 +1,17 @@
 plugins { id 'com.android.application' }
 android {
-    namespace 'com.zohxair.carromguide'
+    namespace 'com.zohxair.autotapper'
     compileSdk 34
     defaultConfig {
-        applicationId 'com.zohxair.carromguide'
-        minSdk 24
+        applicationId 'com.zohxair.autotapper'
+        minSdk 26
         targetSdk 34
         versionCode 1
         versionName '1.0'
     }
+    signingConfigs {
+        fixed { storeFile file('signing.jks'); storePassword 'android'; keyAlias 'app'; keyPassword 'android' }
+    }
+    buildTypes { debug { signingConfig signingConfigs.fixed } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
