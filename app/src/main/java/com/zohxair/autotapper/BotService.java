@@ -60,14 +60,11 @@ public class BotService extends Service {
 
     private int realW, realH;                 // real screen size
     private volatile boolean running = false;
-    private volatile int offset = 24;         // capture px: tap when block is this far below the target (bigger = flies lower)
+    private volatile int bias = 0;             // capture px; + makes the bot think the block is higher (flies lower)
     private int top = -1, bottom = -1;        // red limit lines (capture px)
 
     // tracking state (capture thread)
-    private float prevX = -1, prevY = -1;
-    private long prevT = 0;
-    private float vyS = 0;                      // smoothed vertical speed (capture px/s, + = falling)
-    private int dir = 1;                       // +1 heading right, -1 heading left
+        private int dir = 1;                       // +1 heading right, -1 heading left
     private long lastTap = 0;
     private int taps = 0;
 
@@ -131,6 +128,41 @@ public class BotService extends Service {
         if (bottom < 0) bottom = (int) (h * 0.981f);
     }
 
+    /** Spikes on one wall as {centreY, halfHeight, depth} triples. */
+    private float[] readSpikes(int w, boolean right) {
+        int wx = right ? w - 3 : 2;
+        float[] out = new float[3 * 24];
+        int n = 0;
+        int end = bottom - 4;
+        int start = -1;
+        for (int y = top + 4; y <= end && n < 24; y++) {
+            boolean red = y < end && isRed(px(wx, y));
+            if (red && start < 0) start = y;
+            if ((!red || y == end) && start >= 0) {
+                int s0 = start, s1 = y - 1;
+                start = -1;
+                if (s1 - s0 < 3) continue;
+                int ym = (s0 + s1) / 2, d = 0;
+                int maxD = (int) (w * 0.15f);
+                while (d < maxD) {
+                    int x = right ? w - 1 - d : d;
+                    if (!isRed(px(x, ym))) break;
+                    d++;
+                }
+                out[3 * n] = ym; out[3 * n + 1] = (s1 - s0) / 2f + 1; out[3 * n + 2] = Math.max(d, 4);
+                n++;
+            }
+        }
+        float[] r = new float[3 * n];
+        System.arraycopy(out, 0, r, 0, 3 * n);
+        return r;
+    }
+
+    // recent block samples for velocity estimates
+    private final float[] histT = new float[6], histX = new float[6], histY = new float[6];
+    private int histN = 0;
+    private long t0 = 0;
+
     private void onFrame(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
@@ -141,87 +173,243 @@ public class BotService extends Service {
             rs = plane.getRowStride();
             ps = plane.getPixelStride();
             int w = img.getWidth(), h = img.getHeight();
-            long t = img.getTimestamp();
+            if (t0 == 0) t0 = img.getTimestamp();
+            float t = (img.getTimestamp() - t0) / 1e9f;
             if (top < 0) findLimits(w, h);
 
             // 1. find the block: centroid of white pixels inside the play area, skipping the score digits
             int y0 = top + 4, y1 = bottom - 4;
             int scoreBottom = top + (int) (h * 0.07f), scoreL = (int) (w * 0.28f), scoreR = (int) (w * 0.72f);
-            long sx = 0, sy = 0; int n = 0, minY = Integer.MAX_VALUE, maxY = 0;
+            long sx = 0, sy = 0; int n = 0;
             for (int y = y0; y < y1; y += STEP) {
                 boolean inScore = y < scoreBottom;
                 for (int x = 6; x < w - 6; x += STEP) {
                     if (inScore && x > scoreL && x < scoreR) continue;
-                    if (isWhite(px(x, y))) { sx += x; sy += y; n++; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+                    if (isWhite(px(x, y))) { sx += x; sy += y; n++; }
                 }
             }
-            int minSamples = (int) (w * w * 0.004f / (STEP * STEP));   // block is roughly 11% of screen width
-            if (n < minSamples) { prevX = -1; vyS = 0; post("Looking for the block…", -1, -1, -1); return; }
-            float bx = (float) sx / n, by = (float) sy / n;
-            int half = (int) (w * 0.075f);   // block half-size incl. rotation (measured size jumps around with its trail)
+            int minSamples = (int) (w * w * 0.004f / (STEP * STEP));
+            if (n < minSamples) { histN = 0; post("Looking for the block…", -1, -1, -1); return; }
+            float bx = (float) sx / n, by = (float) sy / n - bias;
 
-            // 2. direction and vertical speed
-            float vy = 0;
-            if (prevX >= 0 && t > prevT) {
-                float dt = (t - prevT) / 1e9f;
-                float dx = bx - prevX;
-                if (Math.abs(dx) > 1) dir = dx > 0 ? 1 : -1;
-                vy = (by - prevY) / dt;
-                vyS = 0.6f * vy + 0.4f * vyS;
-            }
-            vy = vyS;
-            prevX = bx; prevY = by; prevT = t;
-
-            // 3. spikes on the wall we're heading to -> safe gap
-            int wallX = dir > 0 ? w - 3 : 2;
-            int pad = half + (int) (h * 0.008f);
-            int lo = top + pad, hi = bottom - pad - (int) (h * 0.03f);   // extra room above the bottom line
-            int bestLo = lo, bestHi = hi; float bestScore = Float.MAX_VALUE;
-            int gapStart = lo;
-            boolean inSpike = false; int spikeStart = 0;
-            int scanEnd = bottom - 4;   // skip the red limit lines themselves
-            for (int y = top + 4; y <= scanEnd; y++) {
-                boolean red = y < scanEnd && isRed(px(wallX, y));
-                if (red && !inSpike) { inSpike = true; spikeStart = y; }
-                if ((!red || y == scanEnd) && inSpike) {
-                    inSpike = false;
-                    int sLo = spikeStart - pad, sHi = y + pad;     // spike plus clearance
-                    float sc = consider(gapStart, Math.min(sLo, hi), by);
-                    if (sc < bestScore) { bestScore = sc; bestLo = gapStart; bestHi = Math.min(sLo, hi); }
-                    gapStart = Math.max(gapStart, sHi);
+            // 2. velocities from the last few samples (gravity-corrected for vy)
+            pushHist(t, bx, by);
+            float G = G_W * w, V = V_W * w;
+            float vx = VX_W * w * dir, vy = 0;
+            if (histN >= 3) {
+                float dtAll = histT[histN - 1] - histT[0];
+                if (dtAll > 0.01f) {
+                    float mvx = (histX[histN - 1] - histX[0]) / dtAll;
+                    if (Math.abs(mvx) > 0.15f * w) { dir = mvx > 0 ? 1 : -1; vx = mvx; }
                 }
-            }
-            float sc = consider(gapStart, hi, by);
-            if (sc < bestScore) { bestLo = gapStart; bestHi = hi; }
-            float target = bestHi > bestLo ? (bestLo + bestHi) / 2f : (lo + hi) / 2f;
+                // use only the last 3 samples for vy so a recent tap doesn't smear it
+                int k = histN - 3;
+                float ta = histT[k], tb = histT[histN - 1];
+                if (tb - ta > 0.008f) {
+                    float ya = histY[k] - 0.5f * G * ta * ta, yb = histY[histN - 1] - 0.5f * G * tb * tb;
+                    float a = (yb - ya) / (tb - ta);           // velocity at time 0 of the corrected line
+                    vy = a + G * t;                            // velocity now
+                }
+            } else { post("Tracking…", bx, by, -1); return; }
 
-            // never let it sink near the bottom line or float into the top line
-            float tapLine = Math.min(target + offset, hi);
-            tapLine = Math.max(tapLine, lo + offset * 0.3f);
-
-            // 4. tap, judging by where the block will be when the tap actually reaches the game
-            final float lat = 0.13f;                         // capture + tap + game reaction, seconds
-            float predY = by + vy * lat;
-            float predBottom = maxY + vy * lat;              // block's lower edge (trail is above it while falling)
-            boolean floorDanger = predBottom > bottom - h * 0.035f;
             long now = SystemClock.uptimeMillis();
-            if ((predY > tapLine || floorDanger) && vy > -80 && now - lastTap > COOLDOWN_MS) {
+            if (now - lastTap < COOLDOWN_MS) { post("Running · taps " + taps, bx, by, -1); return; }
+
+            // 3. plan
+            Planner pl = planner;
+            pl.setup(w, top, bottom, G, V, Math.abs(vx), dir, bx, readSpikes(w, false), readSpikes(w, true));
+            int latSteps = Math.round(LATENCY / Planner.DT);
+            int slack = Math.round(0.05f / Planner.DT);
+            boolean waitOk = pl.feasible(by, vy, latSteps + slack);
+            boolean tap;
+            String why;
+            if (waitOk) { tap = false; why = "safe"; }
+            else if (pl.feasibleTapAt(by, vy, latSteps)) { tap = true; why = "tap"; }
+            else {
+                // no safe plan found: best effort, keep it in the middle of the play area
+                tap = by + vy * LATENCY > (top + bottom) / 2f && vy > -0.1f * w;
+                why = "no safe path";
+            }
+            if (tap) {
                 lastTap = now;
                 taps++;
                 main.post(() -> TapAccessibility.tap(realW / 2f, realH * 0.6f));
             }
-            post("Running · taps " + taps, bx, by, target);
+            post("Running · taps " + taps + " · " + why, bx, by, pl.lastGoal);
         } finally {
             img.close();
         }
     }
 
-    /** Lower is better: distance from the block to the gap, with gaps too small to fit heavily penalised. */
-    private float consider(int a, int b, float by) {
-        if (b - a < 4) return Float.MAX_VALUE;
-        float d = by < a ? a - by : by > b ? by - b : 0;
-        if (b - a < offset * 1.5f) d += 10000;
-        return d - (b - a) * 0.05f;
+    private void pushHist(float t, float x, float y) {
+        if (histN == histT.length) {
+            System.arraycopy(histT, 1, histT, 0, histN - 1);
+            System.arraycopy(histX, 1, histX, 0, histN - 1);
+            System.arraycopy(histY, 1, histY, 0, histN - 1);
+            histN--;
+        }
+        histT[histN] = t; histX[histN] = x; histY[histN] = y; histN++;
+    }
+
+    // Physics measured from a recording, in screen-widths (capture px / capture width).
+    private static final float G_W = 1.20f;    // gravity, widths/s^2
+    private static final float V_W = 0.63f;    // upward speed right after a tap, widths/s
+    private static final float VX_W = 0.394f;  // horizontal speed, widths/s
+    private static final float LATENCY = 0.10f; // from screen frame to the game reacting to our tap, s
+    private final Planner planner = new Planner();
+
+    /**
+     * Simulates the block forward in time (x bounces between walls, y follows gravity, a tap sets vy=-V)
+     * and searches for a tap schedule that never touches a spike triangle or the red lines until the block
+     * has bounced off the wall it is heading to and cleared that wall's spikes.
+     */
+    static class Planner {
+        static final float DT = 1f / 120f;
+        static final int MAX_STEPS = 480;
+        static final int MAX_NODES = 1500;
+        static final float COOLDOWN = 0.17f;
+        static final int YB = 3;                  // memo bucket size, px
+
+        float G, V, r, yMin, yMax, top, bottom;
+        int K;                                   // horizon in steps
+        // forbidden y bands per step (up to 4 spikes overlapping a step is plenty)
+        final float[][] bandLo = new float[MAX_STEPS][6], bandHi = new float[MAX_STEPS][6];
+        final int[] bandN = new int[MAX_STEPS];
+        byte[] memo = new byte[0];
+        int memoRows, nodes;
+        float lastGoal = -1;
+
+        void setup(int w, int top, int bottom, float G, float V, float vx, int dir, float x0,
+                   float[] leftSpikes, float[] rightSpikes) {
+            this.G = G; this.V = V; this.top = top; this.bottom = bottom;
+            r = w * 0.072f;                                  // block as a circle (rotating square) + margin
+            yMin = top + r * 0.95f;
+            yMax = bottom - r * 0.95f;
+            float bounce = w * 0.065f;                       // centre-to-wall distance when it bounces
+            float x = x0; int d = dir; boolean bounced = false;
+            float maxDepthTarget = maxDepth(d > 0 ? rightSpikes : leftSpikes);
+            int k;
+            float goalSum = 0; int goalN = 0;
+            for (k = 0; k < MAX_STEPS; k++) {
+                bandN[k] = 0;
+                float distL = x, distR = w - x;
+                if (distL < r + maxDepth(leftSpikes) + 2) addBands(k, leftSpikes, distL);
+                if (distR < r + maxDepth(rightSpikes) + 2) addBands(k, rightSpikes, distR);
+                x += d * vx * DT;
+                if (d > 0 && x > w - bounce) { x = 2 * (w - bounce) - x; d = -1; bounced = true; }
+                else if (d < 0 && x < bounce) { x = 2 * bounce - x; d = 1; bounced = true; }
+                if (bounced) {
+                    float dist = d > 0 ? x : w - x;          // distance from the wall just hit
+                    if (dist > r + maxDepthTarget + 4) { k++; break; }
+                }
+            }
+            K = Math.min(k, MAX_STEPS);
+            // goal line for the debug overlay: middle of the widest free gap on the target wall
+            lastGoal = widestGapMid(dir > 0 ? rightSpikes : leftSpikes);
+            int rows = (int) ((bottom - top) / YB) + 4;
+            if (memo.length < K * rows) memo = new byte[K * rows];
+            else java.util.Arrays.fill(memo, 0, K * rows, (byte) 0);
+            memoRows = rows;
+        }
+
+        private static float maxDepth(float[] s) {
+            float m = 0;
+            for (int i = 0; i < s.length; i += 3) m = Math.max(m, s[i + 2]);
+            return m;
+        }
+
+        /** Forbidden band for the block centre at horizontal distance dist from a wall with these spikes. */
+        private void addBands(int k, float[] s, float dist) {
+            for (int i = 0; i < s.length && bandN[k] < 6; i += 3) {
+                float ym = s[i], hh = s[i + 1], D = s[i + 2];
+                float uLo = Math.max(0, dist - r), uHi = Math.min(D, dist + r);
+                if (uLo > uHi) continue;
+                float F = -1;
+                for (int j = 0; j <= 8; j++) {
+                    float u = uLo + (uHi - uLo) * j / 8f;
+                    float du = u - dist;
+                    float c = (float) Math.sqrt(Math.max(0, r * r - du * du));
+                    F = Math.max(F, hh * (1 - u / D) + c);
+                }
+                if (F <= 0) continue;
+                bandLo[k][bandN[k]] = ym - F;
+                bandHi[k][bandN[k]] = ym + F;
+                bandN[k]++;
+            }
+        }
+
+        private float widestGapMid(float[] s) {
+            float best = -1, bestMid = (top + bottom) / 2f, prev = yMin;
+            // spikes are already sorted top to bottom
+            for (int i = 0; i <= s.length; i += 3) {
+                float lo = i < s.length ? s[i] - s[i + 1] - r : yMax;
+                if (lo - prev > best) { best = lo - prev; bestMid = (lo + prev) / 2f; }
+                if (i < s.length) prev = Math.max(prev, s[i] + s[i + 1] + r);
+            }
+            return bestMid;
+        }
+
+        private boolean hit(int k, float y) {
+            if (y < yMin || y > yMax) return true;
+            for (int i = 0; i < bandN[k]; i++) if (y > bandLo[k][i] && y < bandHi[k][i]) return true;
+            return false;
+        }
+
+        private boolean endOk(float y, float vy) {
+            // after clearing the wall the block must be somewhere it can keep flying
+            float yf = y + vy * 0.15f + 0.5f * G * 0.0225f;
+            return y > yMin + r * 0.3f && y < yMax - r * 0.3f && yf < yMax;
+        }
+
+        /** Can it survive if the first tap happens no earlier than step firstTap? */
+        boolean feasible(float y, float vy, int firstTap) {
+            nodes = 0;
+            return search(0, y, vy, firstTap);
+        }
+
+        /** Can it survive if we tap so that it takes effect at step kTap? */
+        boolean feasibleTapAt(float y, float vy, int kTap) {
+            nodes = 0;
+            for (int k = 0; k < kTap && k < K; k++) {
+                if (hit(k, y)) return false;
+                y += vy * DT + 0.5f * G * DT * DT;
+                vy += G * DT;
+            }
+            if (kTap >= K) return endOk(y, vy);
+            return tapped(kTap, y);
+        }
+
+        private boolean tapped(int k, float y) {
+            int b = (int) ((y - top) / YB);
+            if (b < 0 || b >= memoRows) return false;
+            int idx = k * memoRows + b;
+            if (memo[idx] != 0) return memo[idx] == 1;
+            boolean ok = search(k, y, -V, k + Math.round(COOLDOWN / DT));
+            memo[idx] = (byte) (ok ? 1 : 2);
+            return ok;
+        }
+
+        /** Free flight from step k; tries tapping at the latest useful moments first. */
+        private boolean search(int k, float y, float vy, int firstTap) {
+            if (++nodes > MAX_NODES) return false;
+            float[] ys = new float[K - k + 1];
+            int n = 0;
+            int crash = -1;
+            for (int j = k; j < K; j++) {
+                ys[n++] = y;
+                if (hit(j, y)) { crash = j; break; }
+                y += vy * DT + 0.5f * G * DT * DT;
+                vy += G * DT;
+            }
+            if (crash < 0 && endOk(y, vy)) return true;
+            int last = crash < 0 ? K - 1 : crash - 1;
+            for (int j = last; j >= Math.max(k, firstTap); j--) {
+                float yj = ys[j - k];
+                if (tapped(j, yj)) return true;
+                if (nodes > MAX_NODES) return false;
+            }
+            return false;
+        }
     }
 
     private long lastUi = 0;
@@ -281,12 +469,12 @@ public class BotService extends Service {
         runBtn.setOnClickListener(v -> {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
-            if (running) { top = -1; prevX = -1; vyS = 0; taps = 0; }
+            if (running) { top = -1; histN = 0; t0 = 0; taps = 0; }
             else status.setText("Stopped");
         });
         // ▲ = fly higher (tap earlier), ▼ = fly lower (tap later)
-        minus.setOnClickListener(v -> { offset = Math.max(0, offset - 8); updateOffsetLabel(); });
-        plus.setOnClickListener(v -> { offset = Math.min(200, offset + 8); updateOffsetLabel(); });
+        minus.setOnClickListener(v -> { bias = Math.max(-60, bias - 4); updateOffsetLabel(); });
+        plus.setOnClickListener(v -> { bias = Math.min(60, bias + 4); updateOffsetLabel(); });
         close.setOnClickListener(v -> stopSelf());
 
         panelLp = new WindowManager.LayoutParams(
@@ -313,7 +501,7 @@ public class BotService extends Service {
         });
     }
 
-    private void updateOffsetLabel() { offsetLabel.setText(" " + offset + " "); }
+    private void updateOffsetLabel() { offsetLabel.setText(" " + (bias > 0 ? "+" : "") + bias + " "); }
 
     private Button button(String text) {
         Button b = new Button(this);
@@ -346,8 +534,10 @@ public class BotService extends Service {
             getLocationOnScreen(loc);   // convert screen coords to this view's coords
             float ox = -loc[0], oy = -loc[1];
             c.drawCircle(bx + ox, by + oy, 18 * density, p);
-            float x0 = dir > 0 ? getWidth() - 90 * density : 0, x1 = x0 + 90 * density;
-            c.drawLine(x0, target + oy, x1, target + oy, p);
+            if (target > 0) {
+                float x0 = dir > 0 ? getWidth() - 90 * density : 0, x1 = x0 + 90 * density;
+                c.drawLine(x0, target + oy, x1, target + oy, p);
+            }
         }
     }
 
