@@ -14,6 +14,7 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 1;
+    private Class<?> mode = TapperService.class;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -27,7 +28,7 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setTextSize(16);
         t.setText("Auto Tapper\n\n"
-                + "1. Tap Start and allow each permission it asks for "
+                + "1. Tap a Start button and allow each permission it asks for "
                 + "(display over other apps, accessibility, screen capture). For screen capture choose Entire screen.\n"
                 + "2. Open your game. Tap + to add tap spots (up to 20) and drag each one where you want it. "
                 + "- removes the last one.\n"
@@ -38,21 +39,35 @@ public class MainActivity extends Activity {
         root.addView(t);
 
         Button start = new Button(this);
-        start.setText("Start");
-        start.setOnClickListener(v -> begin());
+        start.setText("Start Auto Tapper");
+        start.setOnClickListener(v -> { mode = TapperService.class; begin(); });
         root.addView(start);
+
+        TextView t2 = new TextView(this);
+        t2.setTextSize(16);
+        t2.setText("\nSpike Bot (bounce-between-spikes game)\n\n"
+                + "Start a round, tap START on the panel, and it plays by itself. "
+                + "Cyan circle = where it sees the block, cyan line = gap it is aiming for. "
+                + "If it hits spikes from below, tap \u25b2 (fly higher). From above, tap \u25bc (fly lower). "
+                + "Keep the panel above the top red line.\n");
+        root.addView(t2);
+
+        Button bot = new Button(this);
+        bot.setText("Start Spike Bot");
+        bot.setOnClickListener(v -> { mode = BotService.class; begin(); });
+        root.addView(bot);
         setContentView(root);
     }
 
     private void begin() {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Allow 'Display over other apps', then come back and tap Start", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Allow 'Display over other apps', then come back and tap Start again", Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName())));
             return;
         }
         if (TapAccessibility.instance == null) {
-            Toast.makeText(this, "Turn on Auto Tapper under Installed apps, then come back and tap Start", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Turn on Auto Tapper under Installed apps, then come back and tap Start again", Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
@@ -68,7 +83,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Screen capture is needed to see colours", Toast.LENGTH_LONG).show();
             return;
         }
-        Intent i = new Intent(this, TapperService.class);
+        Intent i = new Intent(this, mode);
         i.putExtra("code", result);
         i.putExtra("data", data);
         startForegroundService(i);
