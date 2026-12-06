@@ -21,44 +21,39 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        int p = (int) (24 * getResources().getDisplayMetrics().density);
-        root.setPadding(p, p, p, p);
+        int p = (int) (20 * getResources().getDisplayMetrics().density);
+        root.setPadding(p, p * 2, p, p);
 
-        TextView t = new TextView(this);
-        t.setTextSize(16);
-        t.setText("Auto Tapper\n\n"
-                + "1. Tap a Start button and allow each permission it asks for "
-                + "(display over other apps, accessibility, screen capture). For screen capture choose Entire screen.\n"
-                + "2. Open your game. Tap + to add tap spots (up to 20) and drag each one where you want it. "
-                + "- removes the last one.\n"
-                + "3. Tap SET to save the colour under every spot right now.\n"
-                + "4. Tap ARM. Whenever a spot's colour changes, that spot is tapped once. "
-                + "It taps again only after the colour goes back to the saved colour and changes again.\n"
-                + "5. STOP pauses, X closes.\n");
-        root.addView(t);
+        // buttons first so they are always on screen
+        Button bot = new Button(this);
+        bot.setText("Start ZigZag Bot");
+        bot.setTextSize(18);
+        bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
+        root.addView(bot);
 
         Button start = new Button(this);
         start.setText("Start Auto Tapper");
+        start.setTextSize(18);
         start.setOnClickListener(v -> { mode = TapperService.class; begin(); });
         root.addView(start);
 
-        TextView t2 = new TextView(this);
-        t2.setTextSize(16);
-        t2.setText("\nZigZag Bot\n\n"
-                + "Open the ZigZag game, tap START on the panel, then start the round. "
-                + "It watches the ball and taps just before the path ends in front of it. "
-                + "The panel shows how much path is left ahead of the ball. "
-                + "If it turns too late and falls off the corner, tap EARLIER. "
-                + "If it turns too soon and falls off the side, tap LATER. "
-                + "Keep the panel near the top of the screen.\n");
-        root.addView(t2);
+        TextView t = new TextView(this);
+        t.setTextSize(15);
+        t.setText("\nFirst time: tap a Start button and allow each permission it asks for "
+                + "(display over other apps, accessibility, screen capture). For screen capture choose Entire screen.\n\n"
+                + "ZigZag Bot\n"
+                + "Open ZigZag, tap START on the small panel, then start the round. "
+                + "If the ball falls off the outside of a corner, tap EARLIER. "
+                + "If it falls off the side just after turning, tap LATER. "
+                + "Keep the panel near the top of the screen.\n\n"
+                + "Auto Tapper\n"
+                + "Tap + to add tap spots and drag them where you want. SET saves the colour under every spot. "
+                + "ARM: whenever a spot's colour changes, that spot is tapped once. STOP pauses, X closes.\n");
+        root.addView(t);
 
-        Button bot = new Button(this);
-        bot.setText("Start ZigZag Bot");
-        bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
-        root.addView(bot);
-        setContentView(root);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(root);
+        setContentView(scroll);
     }
 
     private void begin() {

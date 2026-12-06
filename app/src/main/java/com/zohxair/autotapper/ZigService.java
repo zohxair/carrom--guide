@@ -216,15 +216,22 @@ public class ZigService extends Service {
         handle.setTextColor(Color.WHITE);
         handle.setTextSize(22);
         row.addView(handle);
-
         runBtn = button("START");
+        runBtn.setTextSize(18);
+        runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
+        Button close = button("X");
+        row.addView(runBtn); row.addView(close);
+        panel.addView(row);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setGravity(Gravity.CENTER_VERTICAL);
         Button earlier = button("EARLIER");
         adjLabel = new TextView(this);
         adjLabel.setTextColor(Color.WHITE);
         Button later = button("LATER");
-        Button close = button("X");
-        row.addView(runBtn); row.addView(earlier); row.addView(adjLabel); row.addView(later); row.addView(close);
-        panel.addView(row);
+        row2.addView(earlier); row2.addView(adjLabel); row2.addView(later);
+        panel.addView(row2);
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
@@ -235,6 +242,7 @@ public class ZigService extends Service {
         runBtn.setOnClickListener(v -> {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
+            runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { hn = 0; t0 = 0; dir = 0; expectDir = 0; lastTapT = -9; taps = 0; }
             else status.setText("Stopped");
         });
