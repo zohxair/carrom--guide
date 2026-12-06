@@ -13,7 +13,7 @@
         </activity>
         <service android:name=".TapperService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
-        <service android:name=".BotService" android:exported="false"
+        <service android:name=".ZigService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TapAccessibility" android:exported="true"
             android:label="Auto Tapper"

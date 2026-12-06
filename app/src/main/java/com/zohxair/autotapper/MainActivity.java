@@ -45,16 +45,18 @@ public class MainActivity extends Activity {
 
         TextView t2 = new TextView(this);
         t2.setTextSize(16);
-        t2.setText("\nSpike Bot (bounce-between-spikes game)\n\n"
-                + "Start a round, tap START on the panel, and it plays by itself. "
-                + "Cyan circle = where it sees the block, cyan line = gap it is aiming for. "
-                + "If it hits spikes from below, tap \u25b2 (fly higher). From above, tap \u25bc (fly lower). "
-                + "Keep the panel above the top red line.\n");
+        t2.setText("\nZigZag Bot\n\n"
+                + "Open the ZigZag game, tap START on the panel, then start the round. "
+                + "It watches the ball and taps just before the path ends in front of it. "
+                + "The panel shows how much path is left ahead of the ball. "
+                + "If it turns too late and falls off the corner, tap EARLIER. "
+                + "If it turns too soon and falls off the side, tap LATER. "
+                + "Keep the panel near the top of the screen.\n");
         root.addView(t2);
 
         Button bot = new Button(this);
-        bot.setText("Start Spike Bot");
-        bot.setOnClickListener(v -> { mode = BotService.class; begin(); });
+        bot.setText("Start ZigZag Bot");
+        bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
         setContentView(root);
     }
