@@ -224,15 +224,21 @@ public class BotService extends Service {
 
             // 3. plan
             Planner pl = planner;
-            pl.setup(w, top, bottom, G, V, Math.abs(vx), dir, bx, readSpikes(w, false), readSpikes(w, true));
+            float[] spL = readSpikes(w, false), spR = readSpikes(w, true);
             int latSteps = Math.round(LATENCY / Planner.DT);
             int slack = Math.round(0.05f / Planner.DT);
-            boolean waitOk = pl.feasible(ycur, vy, latSteps + slack);
-            boolean tap;
-            String why;
-            if (waitOk) { tap = false; why = "safe"; }
-            else if (pl.feasibleTapAt(ycur, vy, latSteps)) { tap = true; why = "tap"; }
-            else {
+            boolean tap = false;
+            String why = null;
+            // demand a safety margin first; only accept a tight plan if no comfortable one exists
+            float band = (bottom - top) * END_BAND;
+            float[][] levels = {{w * MARGIN_W, band}, {w * MARGIN_W, 0}, {0, 0}};
+            String[] names = {"safe", "safe", "tight"};
+            for (int lv = 0; lv < levels.length; lv++) {
+                pl.setup(w, top, bottom, G, V, Math.abs(vx), dir, bx, spL, spR, levels[lv][0], levels[lv][1]);
+                if (pl.feasible(ycur, vy, latSteps + slack)) { tap = false; why = names[lv]; break; }
+                if (pl.feasibleTapAt(ycur, vy, latSteps)) { tap = true; why = "tap · " + names[lv]; break; }
+            }
+            if (why == null) {
                 // no safe plan found: best effort, keep it in the middle of the play area
                 tap = ycur + vy * LATENCY > (top + bottom) / 2f && vy > -0.1f * w;
                 why = "no safe path";
@@ -262,46 +268,49 @@ public class BotService extends Service {
     private static final float G_W = 1.20f;    // gravity, widths/s^2
     private static final float V_W = 0.63f;    // upward speed right after a tap, widths/s
     private static final float VX_W = 0.394f;  // horizontal speed, widths/s
-    private static final float LATENCY = 0.10f; // from screen frame to the game reacting to our tap, s
+    private static final float LATENCY = 0.10f;
+    private static final float MARGIN_W = 0.02f;
+    private static final float END_BAND = 0.18f;   // after a wall, prefer being within this fraction of the play height from the middle   // extra clearance (widths) the bot prefers to keep // from screen frame to the game reacting to our tap, s
     private final Planner planner = new Planner();
 
     /**
      * Simulates the block forward in time (x bounces between walls, y follows gravity, a tap sets vy=-V)
-     * and searches for a tap schedule that never touches a spike triangle or the red lines until the block
-     * has bounced off the wall it is heading to and cleared that wall's spikes.
+     * and decides whether some tap schedule gets it past the spikes of the wall it is heading to without
+     * touching a spike triangle or the red lines.
+     *
+     * Exact search by dynamic programming, worked backwards in time: ok[k][y] says whether a tap that takes
+     * effect at step k with the block at height y can be followed by taps that survive to the horizon.
      */
     static class Planner {
-        static final float DT = 1f / 120f;
-        static final int MAX_STEPS = 480;
-        static final int MAX_NODES = 1500;
+        static final float DT = 1f / 60f;
+        static final int MAX_STEPS = 330;            // 5.5 s, more than a full crossing plus the bounce
         static final float COOLDOWN = 0.17f;
-        static final int YB = 3;                  // memo bucket size, px
+        static final float YB = 3f;                  // height resolution, px
 
-        float G, V, r, yMin, yMax, top, bottom;
-        int K;                                   // horizon in steps
-        // forbidden y bands per step (up to 4 spikes overlapping a step is plenty)
-        final float[][] bandLo = new float[MAX_STEPS][6], bandHi = new float[MAX_STEPS][6];
+        float G, V, r, yMin, yMax, top, bottom, endBand;
+        int K, NY, cd;
+        final float[][] bandLo = new float[MAX_STEPS][24], bandHi = new float[MAX_STEPS][24];
         final int[] bandN = new int[MAX_STEPS];
-        byte[] memo = new byte[0];
-        int memoRows, nodes;
+        final float[] fall = new float[MAX_STEPS + 1];   // height change n steps after a tap
+        boolean[][] ok = new boolean[0][0];
         float lastGoal = -1;
 
         void setup(int w, int top, int bottom, float G, float V, float vx, int dir, float x0,
-                   float[] leftSpikes, float[] rightSpikes) {
-            this.G = G; this.V = V; this.top = top; this.bottom = bottom;
-            r = w * 0.086f;                                  // block as a circle covering its rotating corners + margin
+                   float[] leftSpikes, float[] rightSpikes, float extra, float endBand) {
+            this.G = G; this.V = V; this.top = top; this.bottom = bottom; this.endBand = endBand;
+            r = w * 0.086f + extra;                          // block as a circle covering its rotating corners + margin
             yMin = top + r + 2;
             yMax = bottom - r - 2;
             float bounce = w * 0.065f;                       // centre-to-wall distance when it bounces
             float x = x0; int d = dir; boolean bounced = false;
             float maxDepthTarget = maxDepth(d > 0 ? rightSpikes : leftSpikes);
+            float mdL = maxDepth(leftSpikes), mdR = maxDepth(rightSpikes);
             int k;
-            float goalSum = 0; int goalN = 0;
             for (k = 0; k < MAX_STEPS; k++) {
                 bandN[k] = 0;
                 float distL = x, distR = w - x;
-                if (distL < r + maxDepth(leftSpikes) + 2) addBands(k, leftSpikes, distL);
-                if (distR < r + maxDepth(rightSpikes) + 2) addBands(k, rightSpikes, distR);
+                if (distL < r + mdL + 2) addBands(k, leftSpikes, distL);
+                if (distR < r + mdR + 2) addBands(k, rightSpikes, distR);
                 x += d * vx * DT;
                 if (d > 0 && x > w - bounce) { x = 2 * (w - bounce) - x; d = -1; bounced = true; }
                 else if (d < 0 && x < bounce) { x = 2 * bounce - x; d = 1; bounced = true; }
@@ -311,12 +320,35 @@ public class BotService extends Service {
                 }
             }
             K = Math.min(k, MAX_STEPS);
-            // goal line for the debug overlay: middle of the widest free gap on the target wall
             lastGoal = widestGapMid(dir > 0 ? rightSpikes : leftSpikes);
-            int rows = (int) ((bottom - top) / YB) + 4;
-            if (memo.length < K * rows) memo = new byte[K * rows];
-            else java.util.Arrays.fill(memo, 0, K * rows, (byte) 0);
-            memoRows = rows;
+
+            // follow-up taps no closer than we can really manage (cooldown + a little slack)
+            cd = Math.round((COOLDOWN + 0.05f) / DT);
+            for (int n = 0; n <= K; n++) { float tt = n * DT; fall[n] = -V * tt + 0.5f * G * tt * tt; }
+            NY = Math.max(1, (int) ((yMax - yMin) / YB) + 1);
+            if (ok.length < K + 1 || (ok.length > 0 && ok[0].length < NY)) ok = new boolean[MAX_STEPS + 1][Math.max(NY, 400)];
+
+            // backwards pass
+            for (int kk = K - 1; kk >= 0; kk--) {
+                boolean[] row = ok[kk];
+                for (int i = 0; i < NY; i++) {
+                    float y = yMin + i * YB;
+                    boolean good = false;
+                    if (!hit(kk, y)) {
+                        for (int n = 1; ; n++) {
+                            int j = kk + n;
+                            float yy = y + fall[n];
+                            if (j >= K) { good = endOk(yy, -V + G * n * DT); break; }
+                            if (hit(j, yy)) break;
+                            if (n >= cd) {
+                                int b = Math.round((yy - yMin) / YB);
+                                if (b >= 0 && b < NY && ok[j][b]) { good = true; break; }
+                            }
+                        }
+                    }
+                    row[i] = good;
+                }
+            }
         }
 
         private static float maxDepth(float[] s) {
@@ -327,7 +359,7 @@ public class BotService extends Service {
 
         /** Forbidden band for the block centre at horizontal distance dist from a wall with these spikes. */
         private void addBands(int k, float[] s, float dist) {
-            for (int i = 0; i < s.length && bandN[k] < 6; i += 3) {
+            for (int i = 0; i < s.length && bandN[k] < 24; i += 3) {
                 float ym = s[i], hh = s[i + 1], D = s[i + 2];
                 float uLo = Math.max(0, dist - r), uHi = Math.min(D, dist + r);
                 if (uLo > uHi) continue;
@@ -347,7 +379,6 @@ public class BotService extends Service {
 
         private float widestGapMid(float[] s) {
             float best = -1, bestMid = (top + bottom) / 2f, prev = yMin;
-            // spikes are already sorted top to bottom
             for (int i = 0; i <= s.length; i += 3) {
                 float lo = i < s.length ? s[i] - s[i + 1] - r : yMax;
                 if (lo - prev > best) { best = lo - prev; bestMid = (lo + prev) / 2f; }
@@ -365,57 +396,35 @@ public class BotService extends Service {
         private boolean endOk(float y, float vy) {
             // after clearing the wall the block must be somewhere it can keep flying
             float yf = y + vy * 0.15f + 0.5f * G * 0.0225f;
+            if (endBand > 0 && Math.abs(y - (top + bottom) / 2f) > endBand) return false;   // stay central for the next wall
             return y > yMin + r * 0.3f && y < yMax - r * 0.3f && yf < yMax;
         }
 
-        /** Can it survive if the first tap happens no earlier than step firstTap? */
+        private boolean okAt(int k, float y) {
+            int b = Math.round((y - yMin) / YB);
+            return b >= 0 && b < NY && ok[k][b];
+        }
+
+        /** Can it survive if the first tap takes effect no earlier than step firstTap? */
         boolean feasible(float y, float vy, int firstTap) {
-            nodes = 0;
-            return search(0, y, vy, firstTap);
+            for (int j = 0; j < K; j++) {
+                if (hit(j, y)) return false;
+                if (j >= firstTap && okAt(j, y)) return true;
+                y += vy * DT + 0.5f * G * DT * DT;
+                vy += G * DT;
+            }
+            return endOk(y, vy);
         }
 
         /** Can it survive if we tap so that it takes effect at step kTap? */
         boolean feasibleTapAt(float y, float vy, int kTap) {
-            nodes = 0;
             for (int k = 0; k < kTap && k < K; k++) {
                 if (hit(k, y)) return false;
                 y += vy * DT + 0.5f * G * DT * DT;
                 vy += G * DT;
             }
             if (kTap >= K) return endOk(y, vy);
-            return tapped(kTap, y);
-        }
-
-        private boolean tapped(int k, float y) {
-            int b = (int) ((y - top) / YB);
-            if (b < 0 || b >= memoRows) return false;
-            int idx = k * memoRows + b;
-            if (memo[idx] != 0) return memo[idx] == 1;
-            boolean ok = search(k, y, -V, k + Math.round((COOLDOWN + 0.05f) / DT));   // follow-up taps we can really manage
-            memo[idx] = (byte) (ok ? 1 : 2);
-            return ok;
-        }
-
-        /** Free flight from step k; tries tapping at the latest useful moments first. */
-        private boolean search(int k, float y, float vy, int firstTap) {
-            if (++nodes > MAX_NODES) return false;
-            float[] ys = new float[K - k + 1];
-            int n = 0;
-            int crash = -1;
-            for (int j = k; j < K; j++) {
-                ys[n++] = y;
-                if (hit(j, y)) { crash = j; break; }
-                y += vy * DT + 0.5f * G * DT * DT;
-                vy += G * DT;
-            }
-            if (crash < 0 && endOk(y, vy)) return true;
-            int last = crash < 0 ? K - 1 : crash - 1;
-            for (int j = last; j >= Math.max(k, firstTap); j--) {
-                float yj = ys[j - k];
-                if (tapped(j, yj)) return true;
-                if (nodes > MAX_NODES) return false;
-            }
-            return false;
+            return okAt(kTap, y);
         }
     }
 
