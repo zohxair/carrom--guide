@@ -31,6 +31,12 @@ public class MainActivity extends Activity {
         bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
 
+        Button center = new Button(this);
+        center.setText("Start Center Hit Bot");
+        center.setTextSize(18);
+        center.setOnClickListener(v -> { mode = CenterService.class; begin(); });
+        root.addView(center);
+
         Button start = new Button(this);
         start.setText("Start Auto Tapper");
         start.setTextSize(18);
@@ -46,6 +52,10 @@ public class MainActivity extends Activity {
                 + "If the ball falls off the outside of a corner, tap EARLIER. "
                 + "If it falls off the side just after turning, tap LATER. "
                 + "Keep the panel near the top of the screen.\n\n"
+                + "Center Hit Bot\n"
+                + "Open Center Hit, tap START on the panel, then play. It times each tap for the exact centre. "
+                + "After every tap it reads where the hit landed and corrects its timing by itself, "
+                + "so play a practice round or two first. The delay it learns is saved.\n\n"
                 + "Auto Tapper\n"
                 + "Tap + to add tap spots and drag them where you want. SET saves the colour under every spot. "
                 + "ARM: whenever a spot's colour changes, that spot is tapped once. STOP pauses, X closes.\n");

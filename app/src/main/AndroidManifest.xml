@@ -15,6 +15,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".ZigService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".CenterService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".TapAccessibility" android:exported="true"
             android:label="Auto Tapper"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
