@@ -37,8 +37,9 @@ import java.util.concurrent.locks.LockSupport;
 /**
  * Plays "Center Hit": a white line bounces across a coloured bar and you tap when it is at the centre.
  * The bot tracks the line, predicts exactly when it will next cross the centre, and fires the tap early
- * by the phone's touch delay. After each tap it finds the white hit dot the game draws, works out how
- * many milliseconds early or late it was, and corrects the delay (saved for next time).
+ * by the phone's touch delay. After each tap it finds the white hit dot the game draws and learns the
+ * delay (median of recent taps) and whether the game reads the line only on screen-refresh ticks;
+ * if so it aims at the best tick. What it learns is saved.
  * Nothing is drawn over the game except the small control panel, because the screen capture would see it.
  */
 public class CenterService extends Service {
@@ -63,7 +64,8 @@ public class CenterService extends Service {
 
     private int realW, realH;
     private volatile boolean running = false;
-    private volatile float delay = 0.060f;         // seconds from our tap to the game registering it
+    private volatile float delay = 0.060f;         // learned: seconds from our tap to the game reading the line
+    private volatile float trim = 0f;              // manual EARLIER/LATER adjustment, seconds
 
     // layout (capture px), found when START is pressed
     private int barTop = -1, barBot, barL, barR, scanY;
@@ -83,6 +85,19 @@ public class CenterService extends Service {
     // calibration after a tap
     private long checkFrom = 0, checkUntil = 0;
     private float tapDir = 0, tapSpeed = 0, dotBefore = -1;
+    private long tapTc = 0;                        // ns: predicted centre crossing for the last tap
+    private volatile long tapFired = 0;            // ns: when we actually sent it
+
+    // learning: total delay (our send -> moment the game reads the line) and whether the game only
+    // reads it on screen-refresh ticks ("grid"), and at which phase of the tick
+    private final float[] latHist = new float[15], phHist = new float[15];
+    private int histN = 0, histPos = 0;
+    private float frameT = 1f / 60f;               // screen refresh period, s
+    private final float[] dts = new float[30];
+    private int dtN = 0, dtPos = 0;
+    private long prevFt = 0, gridRef = 0;
+    private boolean onGrid = false;
+    private float gridPhase = 0;                   // s, offset of the game's tick from our capture ticks
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -92,6 +107,9 @@ public class CenterService extends Service {
         startAsForeground();
         prefs = getSharedPreferences("center", MODE_PRIVATE);
         delay = prefs.getFloat("delay", 0.060f);
+        onGrid = prefs.getBoolean("grid", false);
+        trim = prefs.getFloat("trim", 0f);
+        gridPhase = prefs.getFloat("phase", 0f);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
@@ -202,6 +220,18 @@ public class CenterService extends Service {
             long ft = img.getTimestamp();                 // normally the same clock as System.nanoTime()
             if (Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;   // fall back if the clock differs
 
+            if (prevFt != 0) {
+                float d = (ft - prevFt) / 1e9f;
+                if (d > 0.004f && d < 0.05f) { dts[dtPos] = d; dtPos = (dtPos + 1) % dts.length; dtN = Math.min(dtN + 1, dts.length); }
+                if (dtN >= 10) {
+                    float[] c = java.util.Arrays.copyOf(dts, dtN);
+                    java.util.Arrays.sort(c);
+                    frameT = c[dtN / 5];               // low percentile: ignores dropped frames
+                }
+            }
+            prevFt = ft;
+            gridRef = ft;
+
             if (barTop < 0 && !findBar(w, h)) { post("Can't see the bar yet (open the game screen)"); return; }
 
             // calibration: after a tap, read where the game says it landed
@@ -209,12 +239,12 @@ public class CenterService extends Service {
                 float dot = findDot();
                 if (dot >= 0 && (dotBefore < 0 || Math.abs(dot - dotBefore) > 1.5f)) {
                     float errPx = dot - centreX;
-                    float errT = errPx / (tapDir * tapSpeed);    // + = we were late
-                    if (Math.abs(errT) < 0.08f) {
-                        delay = clamp(delay + 0.6f * errT, 0f, 0.25f);
-                        prefs.edit().putFloat("delay", delay).apply();
-                    }
-                    lastErr = String.format(Locale.US, " · last %+.0f ms", errT * 1000);
+                    float vh = tapDir * tapSpeed;                      // line velocity at the crossing
+                    float errT = errPx / vh;                           // + = landed late
+                    long tHit = tapTc + (long) (errT * 1e9);           // when the game read the line
+                    float lat = (tHit - tapFired) / 1e9f;
+                    if (lat > 0 && lat < 0.3f) learn(lat, tHit);
+                    lastErr = String.format(Locale.US, " · last %+.0f px", errPx * SCALE);
                     checkUntil = 0;
                     main.post(this::updateDelay);
                 } else if (now > checkUntil) checkUntil = 0;
@@ -261,12 +291,20 @@ public class CenterService extends Service {
             if (v > 0) dtc = x <= C ? (C - x) / sp : ((R - x) + (R - C)) / sp;
             else dtc = x >= C ? (x - C) / sp : ((x - L) + (C - L)) / sp;
             long hitAt = ft + (long) (dtc * 1e9);
-            long fireAt = hitAt - (long) (delay * 1e9);
+            long target = hitAt;
+            if (onGrid) {
+                // the game reads the line on refresh ticks: aim for the tick closest to the centre crossing
+                long T = (long) (frameT * 1e9), base = gridRef + (long) (gridPhase * 1e9);
+                long k = Math.round((double) (hitAt - base) / T);
+                target = base + k * T;
+            }
+            long fireAt = target - (long) ((delay + trim) * 1e9);
             long untilFire = fireAt - now;
 
             // commit when the next frame would be too late to improve the estimate
             if (untilFire > 0 && untilFire < 35_000_000L) {
                 tapAt = fireAt;
+                tapTc = hitAt;
                 // direction the line will be moving when it crosses the centre
                 if ((v > 0 && x <= C) || (v < 0 && x >= C)) tapDir = Math.signum(v); else tapDir = -Math.signum(v);
                 tapSpeed = sp;
@@ -286,6 +324,7 @@ public class CenterService extends Service {
         long wait;
         while ((wait = at - System.nanoTime()) > 2_000_000L) LockSupport.parkNanos(wait - 1_500_000L);
         while (System.nanoTime() < at) { /* spin the last ~2 ms for precision */ }
+        tapFired = System.nanoTime();
         boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.80f);
         long done = System.nanoTime();
         if (!ok) {
@@ -299,6 +338,37 @@ public class CenterService extends Service {
         checkFrom = done + 60_000_000L;
         checkUntil = done + 700_000_000L;
         tapAt = 0;
+    }
+
+    /**
+     * lat = time from sending the tap to the moment the game read the line position.
+     * If those moments always fall at the same phase of the screen refresh, the game works on refresh
+     * ticks: then aim each tap half a tick before the best tick, so small touch-delay wobble can't move it.
+     * Otherwise use the median delay directly.
+     */
+    private void learn(float lat, long tHit) {
+        float T = frameT;
+        float ph = (float) (((tHit - gridRef) / 1e9) % T);
+        if (ph < 0) ph += T;
+        latHist[histPos] = lat; phHist[histPos] = ph;
+        histPos = (histPos + 1) % latHist.length;
+        histN = Math.min(histN + 1, latHist.length);
+
+        double cs = 0, sn = 0;
+        for (int i = 0; i < histN; i++) { double a = 2 * Math.PI * phHist[i] / T; cs += Math.cos(a); sn += Math.sin(a); }
+        double R = Math.hypot(cs, sn) / histN;                 // 1 = all at the same phase
+        if (histN >= 5) onGrid = R > 0.85;                // until then keep what was saved last time
+        if (onGrid && histN >= 5) {
+            double a = Math.atan2(sn, cs); if (a < 0) a += 2 * Math.PI;
+            gridPhase = (float) (a / (2 * Math.PI) * T);
+        }
+        float[] c = java.util.Arrays.copyOf(latHist, histN);
+        java.util.Arrays.sort(c);
+        float med = c[histN / 2];
+        // Median of measured delays. On the grid this is self-consistent: delays learned while the phase
+        // was random average out to mid-tick, and if we ever land a tick off, the median shifts by a tick.
+        delay = clamp(histN < 3 ? 0.5f * delay + 0.5f * med : med, 0f, 0.25f);
+        prefs.edit().putFloat("delay", delay).putBoolean("grid", onGrid).putFloat("phase", gridPhase).apply();
     }
 
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -359,9 +429,17 @@ public class CenterService extends Service {
             else status.setText("Stopped");
         });
         // EARLIER = tap sooner = assume a longer touch delay
-        earlier.setOnClickListener(v -> { delay = clamp(delay + 0.003f, 0f, 0.25f); prefs.edit().putFloat("delay", delay).apply(); updateDelay(); });
-        later.setOnClickListener(v -> { delay = clamp(delay - 0.003f, 0f, 0.25f); prefs.edit().putFloat("delay", delay).apply(); updateDelay(); });
+        earlier.setOnClickListener(v -> { trim = clamp(trim + 0.002f, -0.05f, 0.05f); prefs.edit().putFloat("trim", trim).apply(); updateDelay(); });
+        later.setOnClickListener(v -> { trim = clamp(trim - 0.002f, -0.05f, 0.05f); prefs.edit().putFloat("trim", trim).apply(); updateDelay(); });
         close.setOnClickListener(v -> stopSelf());
+        // long-press the delay text to forget what it learned
+        delayLabel.setOnLongClickListener(v -> {
+            histN = 0; histPos = 0; onGrid = false; trim = 0; delay = 0.060f;
+            prefs.edit().clear().apply();
+            updateDelay();
+            status.setText("Learning reset");
+            return true;
+        });
         // one tap in an empty area right away, to check the accessibility tapping works
         test.setOnClickListener(v -> main.postDelayed(() -> {
             boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.80f);
@@ -393,7 +471,10 @@ public class CenterService extends Service {
         });
     }
 
-    private void updateDelay() { delayLabel.setText(String.format(Locale.US, " delay %.0f ms ", delay * 1000)); }
+    private void updateDelay() {
+        delayLabel.setText(String.format(Locale.US, " %.0fms%s%s ", delay * 1000,
+                trim != 0 ? String.format(Locale.US, " %+.0f", trim * 1000) : "", onGrid ? " · sync" : ""));
+    }
 
     private Button button(String text) {
         Button b = new Button(this);
