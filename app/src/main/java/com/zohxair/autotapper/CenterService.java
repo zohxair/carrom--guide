@@ -202,7 +202,7 @@ public class CenterService extends Service {
             long ft = img.getTimestamp();                 // normally the same clock as System.nanoTime()
             if (Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;   // fall back if the clock differs
 
-            if (barTop < 0 && !findBar(w, h)) { post("Looking for the bar…"); return; }
+            if (barTop < 0 && !findBar(w, h)) { post("Can't see the bar yet (open the game screen)"); return; }
 
             // calibration: after a tap, read where the game says it landed
             if (checkUntil != 0 && now > checkFrom) {
@@ -227,7 +227,7 @@ public class CenterService extends Service {
                 if (wv && s < 0) s = x;
                 if (!wv && s >= 0) { lineX = (s + x - 1) / 2f; break; }
             }
-            if (lineX < 0) { hn = 0; post("Waiting for the line · taps " + taps); return; }
+            if (lineX < 0) { hn = 0; post("Bar found, can't see the line · taps " + taps); return; }
             if (centreVotes < 30) voteCentre(lineX);
             minX = Math.min(minX, lineX);
             maxX = Math.max(maxX, lineX);
@@ -286,8 +286,14 @@ public class CenterService extends Service {
         long wait;
         while ((wait = at - System.nanoTime()) > 2_000_000L) LockSupport.parkNanos(wait - 1_500_000L);
         while (System.nanoTime() < at) { /* spin the last ~2 ms for precision */ }
-        TapAccessibility.tap(realW / 2f, realH * 0.80f);
+        boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.80f);
         long done = System.nanoTime();
+        if (!ok) {
+            tapAt = 0;
+            main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
+            lastUi = SystemClock.uptimeMillis() + 3000;   // keep the message visible
+            return;
+        }
         taps++;
         ignoreUntil = done + 120_000_000L;     // the game speeds up after a tap: re-measure
         checkFrom = done + 60_000_000L;
@@ -297,7 +303,7 @@ public class CenterService extends Service {
 
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
-    private long lastUi = 0;
+    private volatile long lastUi = 0;
     private void post(String msg) {
         long now = SystemClock.uptimeMillis();
         if (now - lastUi < 100) return;
@@ -324,8 +330,9 @@ public class CenterService extends Service {
         runBtn = button("START");
         runBtn.setTextSize(18);
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
+        Button test = button("TEST");
         Button close = button("X");
-        row.addView(runBtn); row.addView(close);
+        row.addView(runBtn); row.addView(test); row.addView(close);
         panel.addView(row);
 
         LinearLayout row2 = new LinearLayout(this);
@@ -355,6 +362,12 @@ public class CenterService extends Service {
         earlier.setOnClickListener(v -> { delay = clamp(delay + 0.003f, 0f, 0.25f); prefs.edit().putFloat("delay", delay).apply(); updateDelay(); });
         later.setOnClickListener(v -> { delay = clamp(delay - 0.003f, 0f, 0.25f); prefs.edit().putFloat("delay", delay).apply(); updateDelay(); });
         close.setOnClickListener(v -> stopSelf());
+        // one tap in an empty area right away, to check the accessibility tapping works
+        test.setOnClickListener(v -> main.postDelayed(() -> {
+            boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.80f);
+            status.setText(ok ? "Test tap sent OK" : "Tap FAILED: turn Auto Tapper on in Settings > Accessibility");
+            lastUi = SystemClock.uptimeMillis() + 3000;
+        }, 300));
 
         panelLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
