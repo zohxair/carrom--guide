@@ -31,6 +31,12 @@ public class MainActivity extends Activity {
         bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
 
+        Button tower = new Button(this);
+        tower.setText("Start Tower Stack Bot");
+        tower.setTextSize(18);
+        tower.setOnClickListener(v -> { mode = TowerService.class; begin(); });
+        root.addView(tower);
+
         Button phone = new Button(this);
         phone.setText("Start Telephone Bot");
         phone.setTextSize(18);
@@ -58,6 +64,10 @@ public class MainActivity extends Activity {
                 + "If the ball falls off the outside of a corner, tap EARLIER. "
                 + "If it falls off the side just after turning, tap LATER. "
                 + "Keep the panel near the top of the screen.\n\n"
+                + "Tower Stack Bot\n"
+                + "Open Tower Stack, tap START on the panel, then start the round. It drops each block when "
+                + "it is exactly above the tower, and learns your phone's tap delay from where blocks land "
+                + "(play a practice round first; it is saved). EARLIER/LATER nudge it by 2 ms.\n\n"
                 + "Telephone Bot\n"
                 + "Open Telephone, tap START on the panel, then start the round. It reads the orange digits "
                 + "and presses them on the keypad in order.\n\n"
