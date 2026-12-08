@@ -61,6 +61,7 @@ public class TowerService extends Service {
     private SharedPreferences prefs;
 
     private int realW, realH;
+    private volatile int panL = -1, panT = -1, panR = -1, panB = -1;   // our panel, capture px (never treat it as a block)
     private volatile boolean running = false;
     private volatile float delay = 0.060f;      // learned: our tap -> game drops the block, seconds
     private volatile float trim = 0f;           // manual EARLIER/LATER
@@ -91,6 +92,7 @@ public class TowerService extends Service {
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
         prefs = getSharedPreferences("tower", MODE_PRIVATE);
+        if (prefs.getInt("v", 0) < 2) prefs.edit().clear().putInt("v", 2).apply();   // forget values learned while the panel bug was there
         delay = prefs.getFloat("delay", 0.060f);
         trim = prefs.getFloat("trim", 0f);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -175,7 +177,11 @@ public class TowerService extends Service {
             for (int x = 3; x < w - 3; x++) {
                 int yt = Integer.MAX_VALUE;
                 int ys = (x > sL && x < sR) ? yScore : y0;
-                for (int y = ys; y < y1; y++) if (isObj(x, y)) { yt = y; break; }
+                boolean underPanel = x >= panL && x <= panR;
+                for (int y = ys; y < y1; y++) {
+                    if (underPanel && y >= panT && y <= panB) continue;
+                    if (isObj(x, y)) { yt = y; break; }
+                }
                 ytop[x] = yt;
                 if (yt < minY) minY = yt;
             }
@@ -331,6 +337,7 @@ public class TowerService extends Service {
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
         status.setText("Open Tower Stack, tap START, then start the round");
+        status.setMaxWidth((int) (260 * density));
         panel.addView(status);
         updateDelay();
 
@@ -356,10 +363,13 @@ public class TowerService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-        panelLp.gravity = Gravity.TOP | Gravity.START;
+        panelLp.gravity = Gravity.BOTTOM | Gravity.START;
         panelLp.x = (int) (4 * density);
         panelLp.y = (int) (24 * density);
         wm.addView(panel, panelLp);
+        // keep the bot from ever mistaking its own panel for a block
+        panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> updatePanelBounds());
+        main.postDelayed(this::updatePanelBounds, 300);
         handle.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy; int ox, oy;
             @Override public boolean onTouch(View v, MotionEvent e) {
@@ -367,12 +377,21 @@ public class TowerService extends Service {
                     sx = e.getRawX(); sy = e.getRawY(); ox = panelLp.x; oy = panelLp.y;
                 } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
                     panelLp.x = ox + (int) (e.getRawX() - sx);
-                    panelLp.y = oy + (int) (e.getRawY() - sy);
+                    panelLp.y = oy - (int) (e.getRawY() - sy);   // gravity BOTTOM: y grows upwards
                     wm.updateViewLayout(panel, panelLp);
+                    main.postDelayed(TowerService.this::updatePanelBounds, 50);
                 }
                 return true;
             }
         });
+    }
+
+    private void updatePanelBounds() {
+        int[] loc = new int[2];
+        panel.getLocationOnScreen(loc);
+        int m = 4 * SCALE;
+        panL = (loc[0] - m) / SCALE; panT = (loc[1] - m) / SCALE;
+        panR = (loc[0] + panel.getWidth() + m) / SCALE; panB = (loc[1] + panel.getHeight() + m) / SCALE;
     }
 
     private void updateDelay() {
