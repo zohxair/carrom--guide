@@ -31,6 +31,12 @@ public class MainActivity extends Activity {
         bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
 
+        Button phone = new Button(this);
+        phone.setText("Start Telephone Bot");
+        phone.setTextSize(18);
+        phone.setOnClickListener(v -> { mode = PhoneService.class; begin(); });
+        root.addView(phone);
+
         Button center = new Button(this);
         center.setText("Start Center Hit Bot");
         center.setTextSize(18);
@@ -52,6 +58,9 @@ public class MainActivity extends Activity {
                 + "If the ball falls off the outside of a corner, tap EARLIER. "
                 + "If it falls off the side just after turning, tap LATER. "
                 + "Keep the panel near the top of the screen.\n\n"
+                + "Telephone Bot\n"
+                + "Open Telephone, tap START on the panel, then start the round. It reads the orange digits "
+                + "and presses them on the keypad in order.\n\n"
                 + "Center Hit Bot\n"
                 + "Open Center Hit, tap START on the panel, then play. It times each tap for the exact centre. "
                 + "After every tap it reads where the hit landed and corrects its timing by itself, "
