@@ -40,7 +40,6 @@ import java.util.List;
 public class TapperService extends Service {
     private static final int THRESHOLD = 60;     // how different a colour must be (sum of R,G,B differences)
     private static final int MAX_SPOTS = 20;
-    private static final long PRESS_MS = 5;       // very short press: counts on touch-down and lift almost at once
     private static final long TAP_GAP_MS = 25;   // spacing between queued taps so they don't cancel each other
 
     private WindowManager wm;
@@ -60,6 +59,19 @@ public class TapperService extends Service {
     private Button armBtn;
 
     private volatile boolean haveFrame = false;
+
+    // speed settings (picked by SPEED TEST, saved)
+    private android.content.SharedPreferences prefs;
+    private volatile int capScale = 1;            // 1 = full resolution capture, 2 = half
+    private volatile boolean tapOnCapture = true; // tap straight from the capture thread (vs UI thread)
+    private volatile long pressMs = 40;
+    private DisplayMetrics metrics;
+    private Handler bgHandler;
+
+    // speed test state
+    private volatile boolean testing = false, testFired = false;
+    private volatile int testX = -1, testY = -1;  // screen px
+    private volatile long testChangeNs = 0;
     private volatile boolean armed = false;
     private boolean baseSet = false;
     private long nextTapAt = 0;
@@ -92,12 +104,30 @@ public class TapperService extends Service {
 
         DisplayMetrics m = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(m);
-        // half resolution: a quarter of the pixels to copy per frame, so each frame is ready sooner
-        reader = ImageReader.newInstance(m.widthPixels / 2, m.heightPixels / 2, PixelFormat.RGBA_8888, 2);
+        metrics = m;
+        bgHandler = bg;
+        prefs = getSharedPreferences("tapper", MODE_PRIVATE);
+        capScale = prefs.getInt("capScale", 1);
+        tapOnCapture = prefs.getBoolean("tapOnCapture", true);
+        pressMs = prefs.getLong("pressMs", 40);
+        reader = ImageReader.newInstance(m.widthPixels / capScale, m.heightPixels / capScale, PixelFormat.RGBA_8888, 2);
         reader.setOnImageAvailableListener(this::onFrame, bg);
-        display = projection.createVirtualDisplay("autotapper", m.widthPixels / 2, m.heightPixels / 2, m.densityDpi / 2,
+        display = projection.createVirtualDisplay("autotapper", m.widthPixels / capScale, m.heightPixels / capScale, m.densityDpi / capScale,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, bg);
         return START_NOT_STICKY;
+    }
+
+    /** Switch capture resolution without a new screen-capture permission (resize the same virtual display). */
+    private void setCaptureScale(int sc) {
+        if (sc == capScale || display == null) return;
+        ImageReader old = reader;
+        ImageReader nr = ImageReader.newInstance(metrics.widthPixels / sc, metrics.heightPixels / sc, PixelFormat.RGBA_8888, 2);
+        nr.setOnImageAvailableListener(this::onFrame, bgHandler);
+        display.resize(metrics.widthPixels / sc, metrics.heightPixels / sc, metrics.densityDpi / sc);
+        display.setSurface(nr.getSurface());
+        reader = nr;
+        capScale = sc;
+        if (old != null) bgHandler.post(old::close);
     }
 
     // ---- capture thread ----
@@ -109,8 +139,21 @@ public class TapperService extends Service {
             ByteBuffer buf = plane.getBuffer();
             int rs = plane.getRowStride(), ps = plane.getPixelStride();
             int w = img.getWidth(), h = img.getHeight();
+            int sc = Math.max(1, Math.round((float) metrics.widthPixels / w));
+            if (testing && !testFired && testChangeNs != 0 && testX >= 0) {
+                int tx = testX / sc, ty = testY / sc;
+                if (tx < w && ty < h) {
+                    int off = ty * rs + tx * ps;
+                    int g = buf.get(off + 1) & 0xff, rr = buf.get(off) & 0xff;
+                    if (g > 180 && rr < 100) {                 // the test square turned green
+                        testFired = true;
+                        if (tapOnCapture) TapAccessibility.tap(testX, testY, pressMs);
+                        else main.post(() -> TapAccessibility.tap(testX, testY, pressMs));
+                    }
+                }
+            }
             for (Spot s : snapshot) {
-                int x = s.x / 2, y = s.y / 2;
+                int x = s.x / sc, y = s.y / sc;
                 if (x < 0 || y < 0 || x >= w || y >= h) continue;
                 int off = y * rs + x * ps;
                 int c = Color.rgb(buf.get(off) & 0xff, buf.get(off + 1) & 0xff, buf.get(off + 2) & 0xff);
@@ -136,7 +179,8 @@ public class TapperService extends Service {
         long now = System.nanoTime();
         if (now - lastTapNs < TAP_GAP_MS * 1_000_000L) { main.post(() -> queueTap(s)); return; }   // another tap still in progress
         lastTapNs = now;
-        boolean ok = TapAccessibility.tap(s.x, s.y, PRESS_MS);
+        if (!tapOnCapture) { main.post(() -> queueTap(s)); return; }
+        boolean ok = TapAccessibility.tap(s.x, s.y, pressMs);
         main.post(() -> {
             if (ok) { tapCount++; status.setText("Armed · taps: " + tapCount + " (last: spot " + s.number + ")"); }
             else status.setText("Tap failed: turn Auto Tapper on in Accessibility");
@@ -153,13 +197,125 @@ public class TapperService extends Service {
         main.postAtTime(() -> {
             if (!armed) return;
             lastTapNs = System.nanoTime();
-            if (TapAccessibility.tap(x, y, PRESS_MS)) {
+            if (TapAccessibility.tap(x, y, pressMs)) {
                 tapCount++;
                 status.setText("Armed · taps: " + tapCount + " (last: spot " + s.number + ")");
             } else {
                 status.setText("Tap failed: turn Auto Tapper on in Accessibility");
             }
         }, at);
+    }
+
+    // ================= SPEED TEST =================
+    // A square appears; at a random moment it turns green. The bot (watching it like a spot) taps it, and the
+    // square records when the touch arrived. Delay = touch time - the frame in which it turned green.
+    private View testView;
+    private final java.util.List<long[]> configs = new java.util.ArrayList<>();   // {scale, onCapture(1/0), press}
+    private final java.util.List<Float> results = new java.util.ArrayList<>();
+    private final java.util.List<Long> trialDelays = new java.util.ArrayList<>();
+    private int cfgIdx = 0, trial = 0;
+    private static final int TRIALS = 7;
+
+    private void startSpeedTest() {
+        testing = true;
+        configs.clear(); results.clear();
+        for (int sc : new int[]{1, 2}) for (int oc : new int[]{1, 0}) for (long pr : new long[]{40, 5}) configs.add(new long[]{sc, oc, pr});
+        cfgIdx = 0;
+        int size = (int) (140 * density);
+        testView = new View(this) {
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN && testing && testChangeNs != 0) {
+                    long d = e.getEventTime() * 1_000_000L - testChangeNs;       // both on the uptime clock
+                    trialDelays.add(d);
+                    testChangeNs = 0;
+                    setBackgroundColor(Color.rgb(200, 30, 30));
+                    main.postDelayed(TapperService.this::nextTrial, 250);
+                }
+                return true;
+            }
+        };
+        testView.setBackgroundColor(Color.rgb(200, 30, 30));
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(size, size,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE);
+        lp.gravity = Gravity.CENTER;
+        wm.addView(testView, lp);
+        main.postDelayed(() -> {
+            int[] loc = new int[2];
+            testView.getLocationOnScreen(loc);
+            testX = loc[0] + testView.getWidth() / 2;
+            testY = loc[1] + testView.getHeight() / 2;
+            startConfig();
+        }, 400);
+    }
+
+    private void startConfig() {
+        long[] c = configs.get(cfgIdx);
+        setCaptureScale((int) c[0]);
+        tapOnCapture = c[1] == 1;
+        pressMs = c[2];
+        trial = 0;
+        trialDelays.clear();
+        status.setText("Speed test " + (cfgIdx + 1) + "/" + configs.size() + "…");
+        main.postDelayed(this::nextTrial, 600);          // let the new capture size settle
+    }
+
+    private void nextTrial() {
+        if (!testing) return;
+        if (trial >= TRIALS) { finishConfig(); return; }
+        trial++;
+        testFired = false;
+        long wait = 300 + (long) (Math.random() * 400);
+        main.postDelayed(() -> android.view.Choreographer.getInstance().postFrameCallback(frameNs -> {
+            testView.setBackgroundColor(Color.rgb(30, 220, 60));   // drawn in this frame
+            testChangeNs = frameNs;
+            main.postDelayed(() -> {                                // no tap within 1 s: count as a miss
+                if (testing && testChangeNs == frameNs) {
+                    testChangeNs = 0;
+                    testView.setBackgroundColor(Color.rgb(200, 30, 30));
+                    nextTrial();
+                }
+            }, 1000);
+        }), wait);
+    }
+
+    private void finishConfig() {
+        float med = Float.NaN;
+        if (trialDelays.size() >= 3) {
+            Long[] a = trialDelays.toArray(new Long[0]);
+            java.util.Arrays.sort(a);
+            med = a[a.length / 2] / 1e6f;
+        }
+        results.add(med);
+        cfgIdx++;
+        if (cfgIdx < configs.size()) { startConfig(); return; }
+        // pick the fastest (press length only matters if a game reacts on lift: prefer 5 ms when it's no slower)
+        int best = -1;
+        for (int i = 0; i < results.size(); i++) {
+            if (Float.isNaN(results.get(i))) continue;
+            if (best < 0 || results.get(i) < results.get(best) - 0.5f
+                    || (Math.abs(results.get(i) - results.get(best)) <= 0.5f && configs.get(i)[2] < configs.get(best)[2])) best = i;
+        }
+        StringBuilder sb = new StringBuilder("Touch delay (median of " + TRIALS + "):\n");
+        for (int i = 0; i < results.size(); i++) {
+            long[] c = configs.get(i);
+            sb.append(c[0] == 1 ? "full" : "half").append(" · ").append(c[1] == 1 ? "direct" : "via UI").append(" · ")
+              .append(c[2]).append("ms press: ")
+              .append(Float.isNaN(results.get(i)) ? "missed" : String.format(java.util.Locale.US, "%.0f ms", results.get(i)))
+              .append(i == best ? "  ★" : "").append("\n");
+        }
+        if (best >= 0) {
+            long[] c = configs.get(best);
+            setCaptureScale((int) c[0]);
+            tapOnCapture = c[1] == 1;
+            pressMs = c[2];
+            prefs.edit().putInt("capScale", (int) c[0]).putBoolean("tapOnCapture", tapOnCapture).putLong("pressMs", pressMs).apply();
+            sb.append("Using ★ from now on.");
+        } else sb.append("No taps arrived: is Accessibility on?");
+        testing = false;
+        testX = -1;
+        if (testView != null) { wm.removeView(testView); testView = null; }
+        status.setText(sb.toString());
     }
 
     private static int diff(int a, int b) {
@@ -214,6 +370,10 @@ public class TapperService extends Service {
         Button close = button("X");
         row.addView(add); row.addView(del); row.addView(set); row.addView(armBtn); row.addView(close);
         panel.addView(row);
+
+        Button speed = button("SPEED TEST");
+        panel.addView(speed);
+        speed.setOnClickListener(v -> { if (!armed && !testing) startSpeedTest(); });
 
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
@@ -306,6 +466,8 @@ public class TapperService extends Service {
 
     @Override
     public void onDestroy() {
+        testing = false;
+        if (testView != null) { try { wm.removeView(testView); } catch (Exception ignored) { } testView = null; }
         armed = false;
         snapshot = new Spot[0];
         if (display != null) display.release();
