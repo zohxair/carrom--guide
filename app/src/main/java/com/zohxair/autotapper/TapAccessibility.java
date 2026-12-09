@@ -14,12 +14,15 @@ public class TapAccessibility extends AccessibilityService {
     @Override public void onInterrupt() { }
     @Override public void onDestroy() { instance = null; super.onDestroy(); }
 
-    static boolean tap(float x, float y) {
+    static boolean tap(float x, float y) { return tap(x, y, 40); }
+
+    /** Shorter presses register sooner in games that react when the finger lifts. */
+    static boolean tap(float x, float y, long pressMs) {
         if (instance == null) return false;
         Path p = new Path();
         p.moveTo(x, y);
         GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p, 0, 40))
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, pressMs))
                 .build();
         return instance.dispatchGesture(g, null, null);
     }

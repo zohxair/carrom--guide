@@ -40,7 +40,8 @@ import java.util.List;
 public class TapperService extends Service {
     private static final int THRESHOLD = 60;     // how different a colour must be (sum of R,G,B differences)
     private static final int MAX_SPOTS = 20;
-    private static final long TAP_GAP_MS = 70;   // spacing between queued taps so they don't cancel each other
+    private static final long PRESS_MS = 5;       // very short press: counts on touch-down and lift almost at once
+    private static final long TAP_GAP_MS = 25;   // spacing between queued taps so they don't cancel each other
 
     private WindowManager wm;
     private float density;
@@ -91,9 +92,10 @@ public class TapperService extends Service {
 
         DisplayMetrics m = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(m);
-        reader = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2);
+        // half resolution: a quarter of the pixels to copy per frame, so each frame is ready sooner
+        reader = ImageReader.newInstance(m.widthPixels / 2, m.heightPixels / 2, PixelFormat.RGBA_8888, 2);
         reader.setOnImageAvailableListener(this::onFrame, bg);
-        display = projection.createVirtualDisplay("autotapper", m.widthPixels, m.heightPixels, m.densityDpi,
+        display = projection.createVirtualDisplay("autotapper", m.widthPixels / 2, m.heightPixels / 2, m.densityDpi / 2,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, bg);
         return START_NOT_STICKY;
     }
@@ -108,7 +110,7 @@ public class TapperService extends Service {
             int rs = plane.getRowStride(), ps = plane.getPixelStride();
             int w = img.getWidth(), h = img.getHeight();
             for (Spot s : snapshot) {
-                int x = s.x, y = s.y;
+                int x = s.x / 2, y = s.y / 2;
                 if (x < 0 || y < 0 || x >= w || y >= h) continue;
                 int off = y * rs + x * ps;
                 int c = Color.rgb(buf.get(off) & 0xff, buf.get(off + 1) & 0xff, buf.get(off + 2) & 0xff);
@@ -117,7 +119,7 @@ public class TapperService extends Service {
                 boolean changed = diff(c, s.base) > THRESHOLD;
                 if (s.ready && changed) {
                     s.ready = false;                 // tap once, then wait for the colour to return
-                    main.post(() -> queueTap(s));
+                    tapNow(s);
                 } else if (!s.ready && !changed) {
                     s.ready = true;                  // back to the saved colour: re-arm this spot
                 }
@@ -126,6 +128,19 @@ public class TapperService extends Service {
         } finally {
             img.close();
         }
+    }
+
+    // ---- capture thread: tap immediately, no hand-off to the UI thread ----
+    private long lastTapNs = 0;
+    private void tapNow(Spot s) {
+        long now = System.nanoTime();
+        if (now - lastTapNs < TAP_GAP_MS * 1_000_000L) { main.post(() -> queueTap(s)); return; }   // another tap still in progress
+        lastTapNs = now;
+        boolean ok = TapAccessibility.tap(s.x, s.y, PRESS_MS);
+        main.post(() -> {
+            if (ok) { tapCount++; status.setText("Armed · taps: " + tapCount + " (last: spot " + s.number + ")"); }
+            else status.setText("Tap failed: turn Auto Tapper on in Accessibility");
+        });
     }
 
     // ---- main thread ----
@@ -137,7 +152,8 @@ public class TapperService extends Service {
         int x = s.x, y = s.y;
         main.postAtTime(() -> {
             if (!armed) return;
-            if (TapAccessibility.tap(x, y)) {
+            lastTapNs = System.nanoTime();
+            if (TapAccessibility.tap(x, y, PRESS_MS)) {
                 tapCount++;
                 status.setText("Armed · taps: " + tapCount + " (last: spot " + s.number + ")");
             } else {
