@@ -130,7 +130,7 @@ public class OrbitService extends Service {
         return ((buf.get(o) & 0xff) << 16) | ((buf.get(o + 1) & 0xff) << 8) | (buf.get(o + 2) & 0xff);
     }
     private boolean inPanel(int x, int y) { return x >= panL && x <= panR && y >= panT && y <= panB; }
-    private static boolean isWhite(int c) { return (c >> 16 & 0xff) > 235 && (c >> 8 & 0xff) > 235 && (c & 0xff) > 235; }
+    private static int minCh(int c) { return Math.min(c >> 16 & 0xff, Math.min(c >> 8 & 0xff, c & 0xff)); }
     private static boolean isRed(int c) { return (c >> 16 & 0xff) > 190 && (c >> 8 & 0xff) < 120 && (c & 0xff) < 170; }
 
     /** Red arcs on a ring as [start, end] angles in degrees (end may exceed 360). */
@@ -180,21 +180,31 @@ public class OrbitService extends Service {
             if (t0ns == 0) t0ns = ftn;
             double t = (ftn - t0ns) / 1e9;
 
-            // ball: centroid of bright white pixels between the rings (+ a bit)
+            // ball: brightest near-white spot between the rings, then the centre of its bright core
             float gap = rOut - rIn;
             float rMin = rIn - 0.3f * gap, rMax = rOut + 0.3f * gap;
-            long sx = 0, sy = 0; int n = 0;
             int x0 = Math.max(0, (int) (cx - rMax)), x1 = Math.min(W - 1, (int) (cx + rMax));
             int y0 = Math.max(0, (int) (cy - rMax)), y1 = Math.min(H - 1, (int) (cy + rMax));
+            int cand = 0, peak = -1, px0 = -1, py0 = -1;
             for (int y = y0; y <= y1; y += 2) {
                 float dy = y - cy;
                 for (int x = x0; x <= x1; x += 2) {
                     float dx = x - cx, d2 = dx * dx + dy * dy;
                     if (d2 < rMin * rMin || d2 > rMax * rMax || inPanel(x, y)) continue;
-                    if (isWhite(px(x, y))) { sx += x; sy += y; n++; }
+                    int mn = minCh(px(x, y));
+                    if (mn > 190) { cand++; if (mn > peak) { peak = mn; px0 = x; py0 = y; } }
                 }
             }
-            if (n < 4 || n > 400) { hn = 0; post("Looking for the ball…"); return; }
+            // none = no ball; lots = a text/menu screen, not the game
+            if (cand == 0 || cand > 300) { hn = 0; post(cand == 0 ? "Looking for the ball…" : "Waiting for the game"); return; }
+            for (int y = Math.max(0, py0 - 2); y <= Math.min(H - 1, py0 + 2); y++)          // exact peak nearby
+                for (int x = Math.max(0, px0 - 2); x <= Math.min(W - 1, px0 + 2); x++) {
+                    int mn = minCh(px(x, y)); if (mn > peak) { peak = mn; px0 = x; py0 = y; }
+                }
+            long sx = 0, sy = 0; int n = 0;
+            for (int y = Math.max(0, py0 - 12); y <= Math.min(H - 1, py0 + 12); y++)
+                for (int x = Math.max(0, px0 - 12); x <= Math.min(W - 1, px0 + 12); x++)
+                    if (minCh(px(x, y)) >= peak - 30) { sx += x; sy += y; n++; }
             float bx = (float) sx / n, by = (float) sy / n;
             float br = (float) Math.hypot(bx - cx, by - cy);
             double ang = Math.toDegrees(Math.atan2(by - cy, bx - cx));
