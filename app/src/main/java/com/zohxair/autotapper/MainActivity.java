@@ -31,6 +31,12 @@ public class MainActivity extends Activity {
         bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
 
+        Button orbit = new Button(this);
+        orbit.setText("Start Orbit Bot");
+        orbit.setTextSize(18);
+        orbit.setOnClickListener(v -> { mode = OrbitService.class; begin(); });
+        root.addView(orbit);
+
         Button tower = new Button(this);
         tower.setText("Start Tower Stack Bot");
         tower.setTextSize(18);
@@ -64,6 +70,10 @@ public class MainActivity extends Activity {
                 + "If the ball falls off the outside of a corner, tap EARLIER. "
                 + "If it falls off the side just after turning, tap LATER. "
                 + "Keep the panel near the top of the screen.\n\n"
+                + "Orbit Bot\n"
+                + "Open the orbit game (tap to switch orbits), tap START on the panel, then start the round. "
+                + "It plans a safe route past every red arc it can see and switches rings at the right time. "
+                + "It measures your phone's tap delay and switch time by itself.\n\n"
                 + "Tower Stack Bot\n"
                 + "Open Tower Stack, tap START on the panel, then start the round. It drops each block when "
                 + "it is exactly above the tower, and learns your phone's tap delay from where blocks land "
