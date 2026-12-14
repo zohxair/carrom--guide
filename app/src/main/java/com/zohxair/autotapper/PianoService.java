@@ -73,6 +73,69 @@ public class PianoService extends Service {
     private long lastTapNs = 0;
     private int taps = 0;
 
+    // ---- flight recorder: last ~2 s of small frames + decisions, saved to Downloads at game over ----
+    private static final int REC = 120, RS = 3;          // frames kept, extra downscale
+    private byte[][] recFrames;
+    private final long[] recT = new long[REC];
+    private int recW, recH, recPos = 0, recN = 0;
+    private final String[] logRing = new String[1500];
+    private int logPos = 0, logN = 0;
+    private long recStart = 0;
+    private void log(String s) { logRing[logPos] = s; logPos = (logPos + 1) % logRing.length; logN = Math.min(logN + 1, logRing.length); }
+
+    private void record(long ft) {
+        if (recFrames == null) { recW = W / RS; recH = H / RS; recFrames = new byte[REC][recW * recH * 3]; }
+        byte[] d = recFrames[recPos];
+        int k = 0;
+        for (int y = 0; y < recH; y++) {
+            int o0 = (y * RS) * rs;
+            for (int x = 0; x < recW; x++) {
+                int o = o0 + (x * RS) * ps;
+                d[k++] = buf.get(o); d[k++] = buf.get(o + 1); d[k++] = buf.get(o + 2);
+            }
+        }
+        recT[recPos] = ft;
+        recPos = (recPos + 1) % REC; recN = Math.min(recN + 1, REC);
+    }
+
+    private void saveRecording(String why) {
+        if (recN == 0) return;
+        final int n = recN, start = (recPos - recN + REC) % REC, w = recW, h = recH;
+        final byte[][] frames = new byte[n][];
+        final long[] ts = new long[n];
+        for (int i = 0; i < n; i++) { frames[i] = recFrames[(start + i) % REC].clone(); ts[i] = recT[(start + i) % REC]; }
+        final StringBuilder lg = new StringBuilder("reason: " + why + "\n");
+        for (int i = 0; i < logN; i++) lg.append(logRing[(logPos - logN + i + logRing.length) % logRing.length]).append('\n');
+        new Thread(() -> {
+            try {
+                String name = "piano_debug_" + new java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".zip";
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/zip");
+                android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) return;
+                try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(getContentResolver().openOutputStream(uri))) {
+                    zip.putNextEntry(new java.util.zip.ZipEntry("log.txt"));
+                    zip.write(lg.toString().getBytes());
+                    zip.closeEntry();
+                    int[] argb = new int[w * h];
+                    for (int i = 0; i < n; i++) {
+                        byte[] d = frames[i];
+                        for (int p = 0, k = 0; p < w * h; p++, k += 3) argb[p] = 0xff000000 | ((d[k] & 0xff) << 16) | ((d[k + 1] & 0xff) << 8) | (d[k + 2] & 0xff);
+                        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(argb, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+                        zip.putNextEntry(new java.util.zip.ZipEntry(String.format(java.util.Locale.US, "f%03d_%d.jpg", i, (ts[i] - recStart) / 1_000_000L)));
+                        bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, zip);
+                        zip.closeEntry();
+                        bm.recycle();
+                    }
+                }
+                main.post(() -> status.setText("Saved Download/" + name));
+            } catch (Exception e) {
+                main.post(() -> status.setText("Couldn't save debug file: " + e.getMessage()));
+            }
+        }).start();
+    }
+
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override
@@ -112,8 +175,8 @@ public class PianoService extends Service {
     }
     private boolean inPanel(int x, int y) { return x >= panL && x <= panR && y >= panT && y <= panB; }
     private static boolean isWhite(int c) { return Math.min(c >> 16 & 0xff, Math.min(c >> 8 & 0xff, c & 0xff)) > 215; }
-    private static boolean isBg(int c) {
-        return Math.abs((c >> 16 & 0xff) - 28) < 22 && Math.abs((c >> 8 & 0xff) - 4) < 22 && Math.abs((c & 0xff) - 56) < 22;
+    private static boolean isBg(int c) {           // any dark background (the theme may change as it speeds up)
+        return Math.max(c >> 16 & 0xff, Math.max(c >> 8 & 0xff, c & 0xff)) < 110;
     }
     private static boolean isRed(int c) { return (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) < 110 && (c & 0xff) < 110; }
 
@@ -127,7 +190,16 @@ public class PianoService extends Service {
             for (int y = top; y <= H; y++) {
                 boolean wv = y < H && !inPanel(xb, y) && isWhite(px(xa, y)) && isWhite(px(xb, y)) && isWhite(px(xc, y));
                 if (wv && s < 0) s = y;
-                if (!wv && s >= 0) { if (y - s >= minRun) out.add(new int[]{lane, s, y - 1}); s = -1; }
+                if (!wv && s >= 0) {
+                    int len = y - s;
+                    if (len >= minRun) {
+                        // two tiles touching in one lane look like one long tile: split it
+                        int k = Math.max(1, Math.round(len / (TILE_F * H)));
+                        if (len < 1.3f * TILE_F * H) k = 1;
+                        for (int j = 0; j < k; j++) out.add(new int[]{lane, s + j * len / k, s + (j + 1) * len / k - 1});
+                    }
+                    s = -1;
+                }
             }
         }
         return out.toArray(new int[0][]);
@@ -147,6 +219,8 @@ public class PianoService extends Service {
             if (Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;
             int top = (int) (TOP_F * H);
             float tile = TILE_F * H;
+            if (recStart == 0) recStart = ft;
+            record(ft);
 
             // is this the game screen? (mostly dark purple play area) and is a red tile showing?
             int bgN = 0, all = 0, redN = 0;
@@ -161,10 +235,15 @@ public class PianoService extends Service {
                     if (isRed(c)) redN++;
                 }
             }
-            if (all == 0 || bgN < all / 2) { prevTiles = null; v = 0; post("Waiting for the game screen…"); return; }
+            if (all == 0 || bgN < all / 2) {
+                if (taps > 0) log(String.format(java.util.Locale.US, "%d NOT GAME SCREEN bg=%d/%d", (ft - recStart) / 1_000_000L, bgN, all));
+                prevTiles = null; v = 0; post("Waiting for the game screen…"); return;
+            }
             if (redN >= 3) {
                 if (taps > 0) {           // a red tile = game over: stop so we never tap the menus
                     running = false;
+                    log(String.format(java.util.Locale.US, "%d RED (game over) red=%d", (ft - recStart) / 1_000_000L, redN));
+                    saveRecording("red tile seen after " + taps + " taps");
                     main.post(() -> {
                         runBtn.setText("START");
                         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
@@ -194,6 +273,9 @@ public class PianoService extends Service {
                 }
             }
             prevTiles = tiles; prevFt = ft;
+            StringBuilder tl = new StringBuilder();
+            for (int[] t : tiles) tl.append(' ').append(t[0]).append(':').append(t[1]).append('-').append(t[2]);
+            log(String.format(java.util.Locale.US, "%d v=%.0f lag=%.1fms tiles%s", (ft - recStart) / 1_000_000L, v, (now - ft) / 1e6, tl));
             if (tiles.length == 0) { post("No tiles · taps " + taps); return; }
             if (v < 50) { post("Waiting for tiles to scroll…"); return; }
 
@@ -219,6 +301,7 @@ public class PianoService extends Service {
                 float tx = (lane + 0.5f) * W / 4;
                 lastTapNs = now;
                 pending.add(new float[]{lane, ty - ahead, now});
+                log(String.format(java.util.Locale.US, "   TAP lane %d at y=%.0f (tile %d-%d, ahead %.0f)", lane, ty, t[1], t[2], ahead));
                 if (TapAccessibility.tap(tx * SCALE, ty * SCALE, PRESS_MS)) taps++;
                 else main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
                 break;
@@ -270,8 +353,8 @@ public class PianoService extends Service {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { taps = 0; v = 0; prevTiles = null; pending.clear(); status.setText("Waiting for the game screen…"); }
-            else status.setText("Stopped");
+            if (running) { taps = 0; v = 0; prevTiles = null; pending.clear(); recN = 0; logN = 0; recStart = 0; status.setText("Waiting for the game screen…"); }
+            else { status.setText("Stopped"); if (taps > 0) saveRecording("stopped by user after " + taps + " taps"); }
         });
         close.setOnClickListener(v0 -> stopSelf());
 
