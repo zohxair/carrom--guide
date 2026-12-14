@@ -40,7 +40,8 @@ import java.util.List;
 public class TapperService extends Service {
     private static final int THRESHOLD = 60;     // how different a colour must be (sum of R,G,B differences)
     private static final int MAX_SPOTS = 20;
-    private static final long TAP_GAP_MS = 25;   // spacing between queued taps so they don't cancel each other
+    private static final long PRESS_MS = 5;      // short press: counts sooner in games that react when the finger lifts
+    private static final long TAP_GAP_MS = 15;   // spacing between queued taps so they don't cancel each other
 
     private WindowManager wm;
     private float density;
@@ -62,9 +63,11 @@ public class TapperService extends Service {
 
     // speed settings (picked by SPEED TEST, saved)
     private android.content.SharedPreferences prefs;
-    private volatile int capScale = 1;            // 1 = full resolution capture, 2 = half
+    private volatile int capScale = 4;            // capture size divisor: 1 = full, 2 = half, 4, 8
     private volatile boolean tapOnCapture = true; // tap straight from the capture thread (vs UI thread)
-    private volatile long pressMs = 40;
+    private volatile long pressMs = PRESS_MS;
+    private float maxHz = 0;                      // fastest refresh rate this screen has
+    private TextView info;
     private DisplayMetrics metrics;
     private Handler bgHandler;
 
@@ -98,6 +101,7 @@ public class TapperService extends Service {
         thread = new HandlerThread("capture");
         thread.start();
         Handler bg = new Handler(thread.getLooper());
+        bg.post(TapperService::boostThisThread);
         projection.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() { main.post(TapperService.this::stopSelf); }
         }, bg);
@@ -107,14 +111,48 @@ public class TapperService extends Service {
         metrics = m;
         bgHandler = bg;
         prefs = getSharedPreferences("tapper", MODE_PRIVATE);
-        capScale = prefs.getInt("capScale", 1);
-        tapOnCapture = prefs.getBoolean("tapOnCapture", true);
-        pressMs = prefs.getLong("pressMs", 40);
+        capScale = prefs.getInt("cap", 4);               // new keys: old test results were for the slower setup
+        tapOnCapture = prefs.getBoolean("direct", true);
+        pressMs = PRESS_MS;
         reader = ImageReader.newInstance(m.widthPixels / capScale, m.heightPixels / capScale, PixelFormat.RGBA_8888, 2);
         reader.setOnImageAvailableListener(this::onFrame, bg);
-        display = projection.createVirtualDisplay("autotapper", m.widthPixels / capScale, m.heightPixels / capScale, m.densityDpi / capScale,
+        display = projection.createVirtualDisplay("autotapper", m.widthPixels / capScale, m.heightPixels / capScale,
+                Math.max(1, m.densityDpi / capScale),
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, bg);
+        main.postDelayed(this::updateInfo, 1500);
         return START_NOT_STICKY;
+    }
+
+    /** Run the capture thread at the highest priority the phone allows, so it wakes the instant a frame lands. */
+    private static void boostThisThread() {
+        try { android.os.Process.setThreadPriority(-19); }
+        catch (Throwable t) {
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** Ask for the screen's fastest refresh rate (120 Hz) while the panel is showing: the change reaches us sooner. */
+    private void preferMaxRefresh(WindowManager.LayoutParams lp) {
+        try {
+            android.view.Display d = wm.getDefaultDisplay();
+            android.view.Display.Mode cur = d.getMode(), best = cur;
+            for (android.view.Display.Mode md : d.getSupportedModes()) {
+                if (md.getPhysicalWidth() == cur.getPhysicalWidth() && md.getPhysicalHeight() == cur.getPhysicalHeight()
+                        && md.getRefreshRate() > best.getRefreshRate()) best = md;
+            }
+            lp.preferredDisplayModeId = best.getModeId();
+            lp.preferredRefreshRate = best.getRefreshRate();
+            maxHz = best.getRefreshRate();
+        } catch (Throwable ignored) { }
+    }
+
+    private void updateInfo() {
+        if (info == null) return;
+        int hz = Math.round(wm.getDefaultDisplay().getRefreshRate());
+        String s = "Screen " + hz + " Hz · capture 1/" + capScale + (tapOnCapture ? " · direct" : " · via UI") + " · press " + pressMs + "ms";
+        if (maxHz > 0 && hz < Math.round(maxHz) - 1)
+            s += "\nScreen is not at " + Math.round(maxHz) + " Hz: Settings > Display > Motion smoothness > Adaptive, and Power saving off";
+        info.setText(s);
     }
 
     /** Switch capture resolution without a new screen-capture permission (resize the same virtual display). */
@@ -123,7 +161,7 @@ public class TapperService extends Service {
         ImageReader old = reader;
         ImageReader nr = ImageReader.newInstance(metrics.widthPixels / sc, metrics.heightPixels / sc, PixelFormat.RGBA_8888, 2);
         nr.setOnImageAvailableListener(this::onFrame, bgHandler);
-        display.resize(metrics.widthPixels / sc, metrics.heightPixels / sc, metrics.densityDpi / sc);
+        display.resize(metrics.widthPixels / sc, metrics.heightPixels / sc, Math.max(1, metrics.densityDpi / sc));
         display.setSurface(nr.getSurface());
         reader = nr;
         capScale = sc;
@@ -140,6 +178,7 @@ public class TapperService extends Service {
             int rs = plane.getRowStride(), ps = plane.getPixelStride();
             int w = img.getWidth(), h = img.getHeight();
             int sc = Math.max(1, Math.round((float) metrics.widthPixels / w));
+            long frameNs = img.getTimestamp();          // when the phone made this screen image
             if (testing && !testFired && testChangeNs != 0 && testX >= 0) {
                 int tx = testX / sc, ty = testY / sc;
                 if (tx < w && ty < h) {
@@ -162,7 +201,7 @@ public class TapperService extends Service {
                 boolean changed = diff(c, s.base) > THRESHOLD;
                 if (s.ready && changed) {
                     s.ready = false;                 // tap once, then wait for the colour to return
-                    tapNow(s);
+                    tapNow(s, frameNs);
                 } else if (!s.ready && !changed) {
                     s.ready = true;                  // back to the saved colour: re-arm this spot
                 }
@@ -175,14 +214,19 @@ public class TapperService extends Service {
 
     // ---- capture thread: tap immediately, no hand-off to the UI thread ----
     private long lastTapNs = 0;
-    private void tapNow(Spot s) {
+    private void tapNow(Spot s, long frameNs) {
         long now = System.nanoTime();
         if (now - lastTapNs < TAP_GAP_MS * 1_000_000L) { main.post(() -> queueTap(s)); return; }   // another tap still in progress
         lastTapNs = now;
         if (!tapOnCapture) { main.post(() -> queueTap(s)); return; }
         boolean ok = TapAccessibility.tap(s.x, s.y, pressMs);
+        long botNs = System.nanoTime() - frameNs;      // from the screen image being made to our tap being sent
         main.post(() -> {
-            if (ok) { tapCount++; status.setText("Armed · taps: " + tapCount + " (last: spot " + s.number + ")"); }
+            if (ok) {
+                tapCount++;
+                String bot = botNs > 0 && botNs < 200_000_000L ? String.format(java.util.Locale.US, " · bot %.1f ms", botNs / 1e6) : "";
+                status.setText("Armed · taps: " + tapCount + " (spot " + s.number + ")" + bot);
+            }
             else status.setText("Tap failed: turn Auto Tapper on in Accessibility");
         });
     }
@@ -209,24 +253,28 @@ public class TapperService extends Service {
     // ================= SPEED TEST =================
     // A square appears; at a random moment it turns green. The bot (watching it like a spot) taps it, and the
     // square records when the touch arrived. Delay = touch time - the frame in which it turned green.
+    // Tries capture sizes full, 1/2, 1/4, 1/8 (smaller = less work for the phone), then the UI-thread tap at the best size.
     private View testView;
-    private final java.util.List<long[]> configs = new java.util.ArrayList<>();   // {scale, onCapture(1/0), press}
+    private final java.util.List<int[]> configs = new java.util.ArrayList<>();   // {capture divisor, direct 1/0}
     private final java.util.List<Float> results = new java.util.ArrayList<>();
     private final java.util.List<Long> trialDelays = new java.util.ArrayList<>();
     private int cfgIdx = 0, trial = 0;
+    private boolean uiAdded = false;
     private static final int TRIALS = 7;
 
     private void startSpeedTest() {
         testing = true;
         configs.clear(); results.clear();
-        for (int sc : new int[]{1, 2}) for (int oc : new int[]{1, 0}) for (long pr : new long[]{40, 5}) configs.add(new long[]{sc, oc, pr});
+        for (int sc : new int[]{1, 2, 4, 8}) configs.add(new int[]{sc, 1});
+        uiAdded = false;
         cfgIdx = 0;
+        setAllArmedLook(true);                      // rings hidden during the test, same as when armed
         int size = (int) (140 * density);
         testView = new View(this) {
             @Override public boolean onTouchEvent(MotionEvent e) {
                 if (e.getAction() == MotionEvent.ACTION_DOWN && testing && testChangeNs != 0) {
-                    long d = e.getEventTime() * 1_000_000L - testChangeNs;       // both on the uptime clock
-                    trialDelays.add(d);
+                    long t = Build.VERSION.SDK_INT >= 34 ? e.getEventTimeNanos() : e.getEventTime() * 1_000_000L;
+                    trialDelays.add(t - testChangeNs);                     // both on the uptime clock
                     testChangeNs = 0;
                     setBackgroundColor(Color.rgb(200, 30, 30));
                     main.postDelayed(TapperService.this::nextTrial, 250);
@@ -250,13 +298,12 @@ public class TapperService extends Service {
     }
 
     private void startConfig() {
-        long[] c = configs.get(cfgIdx);
-        setCaptureScale((int) c[0]);
+        int[] c = configs.get(cfgIdx);
+        setCaptureScale(c[0]);
         tapOnCapture = c[1] == 1;
-        pressMs = c[2];
         trial = 0;
         trialDelays.clear();
-        status.setText("Speed test " + (cfgIdx + 1) + "/" + configs.size() + "…");
+        status.setText("Speed test " + (cfgIdx + 1) + "/5…");
         main.postDelayed(this::nextTrial, 600);          // let the new capture size settle
     }
 
@@ -288,34 +335,47 @@ public class TapperService extends Service {
         }
         results.add(med);
         cfgIdx++;
-        if (cfgIdx < configs.size()) { startConfig(); return; }
-        // pick the fastest (press length only matters if a game reacts on lift: prefer 5 ms when it's no slower)
-        int best = -1;
-        for (int i = 0; i < results.size(); i++) {
-            if (Float.isNaN(results.get(i))) continue;
-            if (best < 0 || results.get(i) < results.get(best) - 0.5f
-                    || (Math.abs(results.get(i) - results.get(best)) <= 0.5f && configs.get(i)[2] < configs.get(best)[2])) best = i;
+        if (cfgIdx == configs.size() && !uiAdded) {        // also try handing the tap to the UI thread, at the best size
+            uiAdded = true;
+            int bi = bestIndex();
+            if (bi >= 0) configs.add(new int[]{configs.get(bi)[0], 0});
         }
-        StringBuilder sb = new StringBuilder("Touch delay (median of " + TRIALS + "):\n");
+        if (cfgIdx < configs.size()) { startConfig(); return; }
+        int best = bestIndex();
+        int hz = Math.round(wm.getDefaultDisplay().getRefreshRate());
+        StringBuilder sb = new StringBuilder("Touch delay, median of " + TRIALS + " (screen " + hz + " Hz):\n");
         for (int i = 0; i < results.size(); i++) {
-            long[] c = configs.get(i);
-            sb.append(c[0] == 1 ? "full" : "half").append(" · ").append(c[1] == 1 ? "direct" : "via UI").append(" · ")
-              .append(c[2]).append("ms press: ")
+            int[] c = configs.get(i);
+            sb.append("capture 1/").append(c[0]).append(c[1] == 1 ? " · direct: " : " · via UI: ")
               .append(Float.isNaN(results.get(i)) ? "missed" : String.format(java.util.Locale.US, "%.0f ms", results.get(i)))
               .append(i == best ? "  ★" : "").append("\n");
         }
         if (best >= 0) {
-            long[] c = configs.get(best);
-            setCaptureScale((int) c[0]);
+            int[] c = configs.get(best);
+            setCaptureScale(c[0]);
             tapOnCapture = c[1] == 1;
-            pressMs = c[2];
-            prefs.edit().putInt("capScale", (int) c[0]).putBoolean("tapOnCapture", tapOnCapture).putLong("pressMs", pressMs).apply();
+            prefs.edit().putInt("cap", c[0]).putBoolean("direct", tapOnCapture).apply();
             sb.append("Using ★ from now on.");
         } else sb.append("No taps arrived: is Accessibility on?");
         testing = false;
         testX = -1;
         if (testView != null) { wm.removeView(testView); testView = null; }
+        setAllArmedLook(false);
         status.setText(sb.toString());
+        updateInfo();
+    }
+
+    /** Fastest setting so far; within 0.5 ms prefer tapping straight from the capture thread. */
+    private int bestIndex() {
+        int best = -1;
+        for (int i = 0; i < results.size(); i++) {
+            float r = results.get(i);
+            if (Float.isNaN(r)) continue;
+            if (best < 0) { best = i; continue; }
+            float b = results.get(best);
+            if (r < b - 0.5f || (Math.abs(r - b) <= 0.5f && configs.get(i)[1] > configs.get(best)[1])) best = i;
+        }
+        return best;
     }
 
     private static int diff(int a, int b) {
@@ -344,7 +404,7 @@ public class TapperService extends Service {
         status.setText(spots.size() + " spot(s)");
     }
 
-    private void setAllTouchable(boolean t) { for (Spot s : spots) s.setTouchable(t); }
+    private void setAllArmedLook(boolean armedLook) { for (Spot s : spots) s.setArmedLook(armedLook); }
 
     private void buildPanel() {
         panel = new LinearLayout(this);
@@ -379,6 +439,11 @@ public class TapperService extends Service {
         status.setTextColor(Color.LTGRAY);
         panel.addView(status);
 
+        info = new TextView(this);
+        info.setTextColor(Color.rgb(140, 200, 255));
+        info.setTextSize(11);
+        panel.addView(info);
+
         add.setOnClickListener(v -> { if (!armed) addSpot(); });
         del.setOnClickListener(v -> { if (!armed) removeSpot(); });
         set.setOnClickListener(v -> {
@@ -397,16 +462,17 @@ public class TapperService extends Service {
             if (armed) {
                 armed = false;
                 armBtn.setText("ARM");
-                setAllTouchable(true);
+                setAllArmedLook(false);
                 status.setText("Stopped · taps: " + tapCount);
                 return;
             }
             if (!baseSet) { toast("Tap SET first"); return; }
             for (Spot s : spots) s.ready = true;
             tapCount = 0;
-            setAllTouchable(false);
+            setAllArmedLook(true);
             armBtn.setText("STOP");
-            status.setText("Armed: watching " + spots.size() + " spot(s)…");
+            status.setText("Armed: watching " + spots.size() + " spot(s) (rings hidden for speed)…");
+            updateInfo();
             armed = true;
         });
         close.setOnClickListener(v -> stopSelf());
@@ -418,6 +484,7 @@ public class TapperService extends Service {
         panelLp.gravity = Gravity.TOP | Gravity.START;
         panelLp.x = (int) (8 * density);
         panelLp.y = (int) (60 * density);
+        preferMaxRefresh(panelLp);
         wm.addView(panel, panelLp);
 
         handle.setOnTouchListener(new View.OnTouchListener() {
@@ -553,9 +620,11 @@ public class TapperService extends Service {
             y = loc[1] + size / 2;
         }
 
-        void setTouchable(boolean t) {
-            if (t) lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            else lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        /** While armed the ring is invisible and lets touches through: one less layer for the phone to draw. */
+        void setArmedLook(boolean armedLook) {
+            if (armedLook) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            lp.alpha = armedLook ? 0f : 1f;
             wm.updateViewLayout(this, lp);
         }
 
