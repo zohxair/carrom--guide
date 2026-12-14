@@ -32,6 +32,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Plays ZigZag: finds the black ball, measures how far the yellow path continues in the direction the
@@ -42,10 +46,10 @@ import java.nio.ByteBuffer;
 public class ZigService extends Service {
     private static final int SCALE = 2;            // capture at half resolution
     // Rolling directions on screen near the ball (camera is fixed): measured from the path edges.
-    private static final float RX = 0.906f, RY = -0.423f;   // rolling to the right (shallow)
-    private static final float LX = -0.755f, LY = -0.656f;  // rolling to the left (steep)
-    private static final float TURN_W = 0.0426f;   // turn when the edge ahead is this far from the ball centre (widths)
-    private static final float PROBE_START_W = 0.028f;      // skip the ball itself
+    // starting guesses for the two rolling directions; re-measured from the path edges while playing
+    private float rx = 0.906f, ry = -0.423f;     // up-right
+    private float lx = -0.755f, ly = -0.656f;    // up-left
+    private static final float PROBE_START_W = 0.04f;       // start clear of the ball
     private static final float LATENCY = 0.10f;    // screen frame -> game reacts to our tap, seconds
 
     private WindowManager wm;
@@ -67,12 +71,21 @@ public class ZigService extends Service {
     private volatile int adjust = 0;               // capture px added to the turn distance (+ = turn earlier)
 
     // tracking (capture thread)
-    private final float[] hT = new float[6], hX = new float[6];
-    private int hn = 0;
+    // probe history for both directions (to see which one is shrinking = the way it rolls)
+    private final float[] pT = new float[5], pR = new float[5], pL = new float[5];
+    private int pn = 0;
+    private final float[] tT = new float[6], tD = new float[6];   // travel-probe history (speed)
+    private int tn = 0;
     private long t0 = 0;
-    private int dir = 0;                           // +1 right, -1 left, 0 unknown
-    private float lastTapT = -9;
-    private int expectDir = 0;
+    private int dir = 0;                           // +1 up-right, -1 up-left
+    private float vg = 0;                          // speed along the path, capture px/s (kept across turns)
+    private float lockUntil = -9, forceUntil = -9;
+    private float D0 = -1;                         // corner size, measured when the next branch opens
+    private int fresh = 0, glitches = 0, calibN = 0, frameN = 0;
+    private final float[][] shortH = new float[2][40];     // usual 'side' probe length, per direction
+    private final int[] shortN = new int[2], shortP = new int[2];
+    private final float[] cornerH = new float[15];
+    private int cornerN = 0, cornerP = 0;
     private int taps = 0;
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -123,6 +136,64 @@ public class ZigService extends Service {
         return (c >> 16 & 0xff) < 70 && (c >> 8 & 0xff) < 70 && (c & 0xff) < 80;
     }
 
+    private int probe(float bx, float by, float dx, float dy, int w, int h) {
+        int start = Math.round(w * PROBE_START_W), max = (int) (w * 0.45f), miss = 0;
+        for (int k = start; k < max; k++) {
+            int x = Math.round(bx + dx * k), y = Math.round(by + dy * k);
+            if (x < 0 || y < 0 || x >= w || y >= h) return k - miss;
+            if (!isTop(px(x, y))) { if (++miss >= 3) return k - 2; }
+            else miss = 0;
+        }
+        return max;
+    }
+
+    /** Measure the two path directions from the slopes of the path's edges above the ball. */
+    private void calibrate(float by, int w, int h) {
+        int y0 = Math.max(1, (int) (by - 0.30f * h)), y1 = (int) by;
+        List<Float> sr = new ArrayList<>(), sl = new ArrayList<>();
+        int[] prevEdges = null;
+        int[][] edges = new int[(y1 - y0) / 2 + 2][];
+        int idx = 0;
+        for (int y = y0; y < y1; y += 2) {
+            int[] e = new int[64]; int n = 0;
+            boolean prev = isTop(px(0, y));
+            for (int x = 1; x < w && n < 64; x++) { boolean c = isTop(px(x, y)); if (c != prev) e[n++] = x; prev = c; }
+            edges[idx++] = Arrays.copyOf(e, n);
+        }
+        for (int i = 3; i < idx; i++) {                    // compare with the row 6 px above
+            int[] cur = edges[i], up = edges[i - 3];
+            for (int x : cur) {
+                int found = -1, cnt = 0;
+                for (int u : up) if (Math.abs(u - x) <= 18) { found = u; cnt++; }
+                if (cnt != 1) continue;
+                float m = (found - x) / 6f;
+                if (m > 0.25f && m < 4f) sr.add(m); else if (m < -0.25f && m > -4f) sl.add(m);
+            }
+        }
+        if (sr.size() < 20 || sl.size() < 20) return;
+        Collections.sort(sr); Collections.sort(sl);
+        float mr = sr.get(sr.size() / 2), ml = sl.get(sl.size() / 2);
+        float nr = (float) Math.hypot(mr, 1), nl = (float) Math.hypot(ml, 1);
+        float a = calibN < 5 ? 0.3f : 0.05f;
+        rx = (1 - a) * rx + a * mr / nr; ry = (1 - a) * ry + a * -1f / nr;
+        lx = (1 - a) * lx + a * ml / nl; ly = (1 - a) * ly + a * -1f / nl;
+        float q = (float) Math.hypot(rx, ry); rx /= q; ry /= q;
+        q = (float) Math.hypot(lx, ly); lx /= q; ly /= q;
+        calibN++;
+    }
+
+    private static float median(float[] a, int n) {
+        float[] c = Arrays.copyOf(a, n); Arrays.sort(c); return c[n / 2];
+    }
+    private static float slope(float[] t, float[] v, int n) {
+        float mt = 0, mv = 0;
+        for (int i = 0; i < n; i++) { mt += t[i]; mv += v[i]; }
+        mt /= n; mv /= n;
+        float num = 0, den = 0;
+        for (int i = 0; i < n; i++) { num += (t[i] - mt) * (v[i] - mv); den += (t[i] - mt) * (t[i] - mt); }
+        return den > 0 ? num / den : 0;
+    }
+
     private void onFrame(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
@@ -133,8 +204,10 @@ public class ZigService extends Service {
             rs = plane.getRowStride();
             ps = plane.getPixelStride();
             int w = img.getWidth(), h = img.getHeight();
-            if (t0 == 0) t0 = img.getTimestamp();
-            float t = (img.getTimestamp() - t0) / 1e9f;
+            long nowNs = System.nanoTime(), ftNs = img.getTimestamp();
+            if (Math.abs(nowNs - ftNs) > 500_000_000L) ftNs = nowNs - 8_000_000L;
+            if (t0 == 0) t0 = ftNs;
+            float t = (ftNs - t0) / 1e9f;
 
             // 1. ball: centroid of near-black pixels in the middle band of the screen
             long sx = 0, sy = 0; int n = 0;
@@ -142,51 +215,65 @@ public class ZigService extends Service {
             for (int y = y0; y < y1; y += 2)
                 for (int x = 4; x < w - 4; x += 2)
                     if (isBall(px(x, y))) { sx += x; sy += y; n++; }
-            float expected = 0.00166f * w * w / 4f;          // ball area / sample spacing^2
-            if (n < expected * 0.3f || n > expected * 4f) { hn = 0; post("Looking for the ball…", -1, 0, 0, 0); return; }
+            float expected = 0.00166f * w * w / 4f;
+            if (n < expected * 0.3f || n > expected * 4f) { pn = 0; tn = 0; post("Looking for the ball…"); return; }
             float bx = (float) sx / n, by = (float) sy / n;
 
-            // 2. which way it is rolling, and how fast
-            if (hn == hT.length) { System.arraycopy(hT, 1, hT, 0, hn - 1); System.arraycopy(hX, 1, hX, 0, hn - 1); hn--; }
-            hT[hn] = t; hX[hn] = bx; hn++;
-            if (hn < 3) { post("Tracking…", bx, by, 0, 0); return; }
-            int k = Math.max(0, hn - 4);
-            float dt = hT[hn - 1] - hT[k];
-            if (dt <= 0) return;
-            float vx = (hX[hn - 1] - hX[k]) / dt;
-            int measured = vx > 0.03f * w ? 1 : (vx < -0.03f * w ? -1 : 0);
+            // 2. path directions (from the edges), every few frames
+            if (frameN++ % 4 == 0) calibrate(by, w, h);
 
-            boolean locked = t - lastTapT < LATENCY + 0.08f;
-            if (!locked) {
-                if (expectDir != 0 && measured != expectDir && t - lastTapT < 0.45f) {
-                    post("Turning…", bx, by, 0, 0);
-                    return;                                   // wait until the turn shows up
+            // 3. how far the path continues along each direction
+            int dR = probe(bx, by, rx, ry, w, h), dL = probe(bx, by, lx, ly, w, h);
+            if (pn == pT.length) { System.arraycopy(pT, 1, pT, 0, pn - 1); System.arraycopy(pR, 1, pR, 0, pn - 1); System.arraycopy(pL, 1, pL, 0, pn - 1); pn--; }
+            pT[pn] = t; pR[pn] = dR; pL[pn] = dL; pn++;
+            if (t < lockUntil) { post("Turning…"); return; }
+            if (pn < 3) return;
+
+            // 4. the way it rolls = the probe that is shrinking
+            float sR = slope(pT, pR, pn), sL = slope(pT, pL, pn);
+            int travel = dir;
+            if (t >= forceUntil && Math.min(sR, sL) < -0.03f * w) travel = sR < sL ? 1 : -1;
+            if (travel == 0) { post("Waiting for the ball to roll"); return; }
+            float dT = travel > 0 ? dR : dL, dO = travel > 0 ? dL : dR;
+            if (travel != dir) { dir = travel; tn = 0; D0 = -1; fresh = 0; }
+
+            // ignore one-frame glitches in the probe (dark specks, the ball's edge)
+            if (tn >= 3) {
+                float sl = slope(tT, tD, tn), mt = 0, md = 0;
+                for (int i = 0; i < tn; i++) { mt += tT[i]; md += tD[i]; }
+                float pred = md / tn + sl * (t - mt / tn);
+                if (Math.abs(dT - pred) > 10 && dT < pred && glitches < 2) { glitches++; return; }
+                if (glitches >= 2 && Math.abs(dT - pred) > 10) tn = 0;
+            }
+            glitches = 0;
+            if (tn == tT.length) { System.arraycopy(tT, 1, tT, 0, tn - 1); System.arraycopy(tD, 1, tD, 0, tn - 1); tn--; }
+            tT[tn] = t; tD[tn] = dT; tn++;
+            if (tn >= 3) { float vm = -slope(tT, tD, tn); if (vm > 0) vg = vg == 0 ? vm : 0.7f * vg + 0.3f * vm; }
+
+            // 5. corner: when the next branch opens, the distance left ahead is the corner's size
+            int oi = travel > 0 ? 1 : 0;                       // index of the other direction
+            float usualSide = shortN[oi] >= 5 ? median(shortH[oi], shortN[oi]) : 30f * w / 540f;
+            float usualCorner = cornerN >= 3 ? median(cornerH, cornerN) : 50f * w / 540f;
+            if (D0 < 0) {
+                if (dO > 1.5f * usualSide + 6) {
+                    D0 = fresh > 0 ? dT : Math.min(dT, usualCorner);
+                    if (fresh > 0) { cornerH[cornerP] = dT; cornerP = (cornerP + 1) % cornerH.length; cornerN = Math.min(cornerN + 1, cornerH.length); }
+                } else {
+                    shortH[oi][shortP[oi]] = dO; shortP[oi] = (shortP[oi] + 1) % shortH[oi].length; shortN[oi] = Math.min(shortN[oi] + 1, shortH[oi].length);
+                    fresh++;
                 }
-                expectDir = 0;
-                if (measured != 0) dir = measured;
             }
-            if (dir == 0) { post("Waiting for the ball to move", bx, by, 0, 0); return; }
 
-            // 3. how far the path continues ahead of the ball
-            float dxr = dir > 0 ? RX : LX, dyr = dir > 0 ? RY : LY;
-            int start = Math.round(w * PROBE_START_W), maxS = (int) (w * 0.45f);
-            int s;
-            for (s = start; s < maxS; s++) {
-                int x = Math.round(bx + dxr * s), y = Math.round(by + dyr * s);
-                if (x < 0 || y < 0 || x >= w || y >= h || !isTop(px(x, y))) break;
-            }
-            float speed = Math.abs(vx) / Math.abs(dxr);       // along the path, capture px/s
-            float turnAt = w * TURN_W + adjust;
-
-            // 4. tap so the turn lands when the edge is turnAt away
-            if (!locked && expectDir == 0 && s - speed * LATENCY <= turnAt) {
-                lastTapT = t;
-                expectDir = -dir;
-                dir = -dir;
+            // 6. turn in the middle of the corner, early by the tap delay
+            float lead = vg * (LATENCY + (nowNs - ftNs) / 1e9f);
+            if (D0 > 0 && dT - lead <= D0 / 2f + adjust) {
+                boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.75f);
                 taps++;
-                main.post(() -> TapAccessibility.tap(realW / 2f, realH * 0.75f));
+                dir = -dir; tn = 0; D0 = -1; fresh = 0;
+                lockUntil = t + LATENCY + 0.03f; forceUntil = t + LATENCY + 0.15f;
+                if (!ok) main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
             }
-            post("Running · taps " + taps + " · path ahead " + s, bx, by, dxr * s, dyr * s);
+            post("Running · taps " + taps + " · ahead " + (int) dT + " · corner " + (D0 > 0 ? (int) D0 : 0));
         } finally {
             img.close();
         }
@@ -243,7 +330,7 @@ public class ZigService extends Service {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { hn = 0; t0 = 0; dir = 0; expectDir = 0; lastTapT = -9; taps = 0; }
+            if (running) { pn = 0; tn = 0; t0 = 0; dir = 0; D0 = -1; fresh = 0; lockUntil = -9; forceUntil = -9; taps = 0; vg = 0; }
             else status.setText("Stopped");
         });
         earlier.setOnClickListener(v -> { adjust = Math.min(40, adjust + 2); updateAdj(); });
