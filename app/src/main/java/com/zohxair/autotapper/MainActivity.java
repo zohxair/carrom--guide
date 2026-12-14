@@ -37,6 +37,12 @@ public class MainActivity extends Activity {
         piano.setOnClickListener(v -> { mode = PianoService.class; begin(); });
         root.addView(piano);
 
+        Button dice = new Button(this);
+        dice.setText("Start Dice Roll Bot");
+        dice.setTextSize(18);
+        dice.setOnClickListener(v -> { mode = DiceService.class; begin(); });
+        root.addView(dice);
+
         Button reflex = new Button(this);
         reflex.setText("Start Color Reflex Bot");
         reflex.setTextSize(18);
@@ -88,6 +94,12 @@ public class MainActivity extends Activity {
                 + "Color Reflex Bot\n"
                 + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
                 + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
+                + "Dice Roll Bot\n"
+                + "Open Dice Roll, tap START on the panel (top-left), then start the game. The moment the dice "
+                + "land it counts the pips and types the total. If an answer doesn't turn green it deletes it "
+                + "and types it again. The first round teaches it where the dice stop (saved), after that it "
+                + "answers on the very first frame. Long-press START to forget what it learned. When a game "
+                + "ends it saves Download/dice_debug_….zip (send it if something goes wrong).\n\n"
                 + "Orbit Bot\n"
                 + "Open the orbit game (tap to switch orbits), tap START on the panel, then start the round. "
                 + "It plans a safe route past every red arc it can see and switches rings at the right time. "

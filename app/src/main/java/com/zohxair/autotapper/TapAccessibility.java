@@ -26,4 +26,16 @@ public class TapAccessibility extends AccessibilityService {
                 .build();
         return instance.dispatchGesture(g, null, null);
     }
+
+    /** Several quick taps in one gesture, one after another (gapMs apart), so none cancels another. */
+    static boolean tapSeq(float[] xs, float[] ys, int n, long pressMs, long gapMs) {
+        if (instance == null || n <= 0) return false;
+        GestureDescription.Builder b = new GestureDescription.Builder();
+        for (int i = 0; i < n; i++) {
+            Path p = new Path();
+            p.moveTo(xs[i], ys[i]);
+            b.addStroke(new GestureDescription.StrokeDescription(p, i * gapMs, pressMs));
+        }
+        return instance.dispatchGesture(b.build(), null, null);
+    }
 }
