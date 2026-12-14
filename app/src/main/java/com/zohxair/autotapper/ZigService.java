@@ -280,7 +280,7 @@ public class ZigService extends Service {
     }
 
     private long lastUi = 0;
-    private void post(String msg, float bx, float by, float ex, float ey) {
+    private void post(String msg) {
         long now = SystemClock.uptimeMillis();
         if (now - lastUi < 80) return;
         lastUi = now;
