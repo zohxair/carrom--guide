@@ -61,7 +61,11 @@ public class DiceService extends Service {
     private long savedGap, savedWait;
 
     // flight recorder
-    private static final int REC = 120, RS = 3;
+    private static final int REC = 150, RS = 3;          // every 2nd frame -> the last ~2.5 s
+    private int frameNo = 0, fpsCount = 0, fps = 0;
+    private long fpsT = 0, lastDiagT = 0;
+    private int shownSeq = -1;
+    private long seqAt = 0;
     private byte[][] recFrames;
     private final long[] recT = new long[REC];
     private int recW, recH, recPos = 0, recN = 0;
@@ -143,12 +147,9 @@ public class DiceService extends Service {
                 float x = brain.keyX[10] * SCALE, y = brain.keyY[10] * SCALE;
                 TapAccessibility.tapSeq(new float[]{x, x, x, x}, new float[]{y, y, y, y}, 4, PRESS_MS, 25);
             }
-            record(ft);
-            if (act == DicePlayer.OVER) {
-                saveRecording("game over: " + player.lastGame);
-                final String sum = player.lastGame;
-                main.post(() -> status.setText("Done! Bot time per round: " + sum));
-            } else post(player.status);
+            if ((frameNo++ & 1) == 0 || act != DicePlayer.NONE) record(ft);
+            if (act == DicePlayer.OVER) saveRecording("game over: " + player.lastGame);
+            showStatus(now);
             persist();
         } finally {
             img.close();
@@ -177,13 +178,17 @@ public class DiceService extends Service {
         e.putLong("gap", savedGap).putLong("wait", savedWait).apply();
     }
 
-    private long lastUi = 0;
-    private String lastMsg = "";
+    /** Panel text: the latest event for a few seconds, otherwise what the bot sees right now. */
+    private void showStatus(long now) {
+        fpsCount++;
+        if (now - fpsT >= 1_000_000_000L) { fps = fpsCount; fpsCount = 0; fpsT = now; }
+        if (player.statusSeq != shownSeq) { shownSeq = player.statusSeq; seqAt = now; post(player.status); return; }
+        if (now - seqAt < 2_500_000_000L || now - lastDiagT < 250_000_000L) return;
+        lastDiagT = now;
+        post(fps + " fps · " + player.diag());
+    }
+
     private void post(String msg) {
-        if (msg == null || msg.equals(lastMsg)) return;
-        long t = SystemClock.uptimeMillis();
-        if (t - lastUi < 100) return;
-        lastUi = t; lastMsg = msg;
         main.post(() -> { if (!status.getText().toString().startsWith("Tap FAILED")) status.setText(msg); });
     }
 
@@ -212,8 +217,8 @@ public class DiceService extends Service {
         String plog;
         try { plog = player.log.toString(); } catch (Throwable e) { plog = "(log busy)"; }
         final String lg = "reason: " + why + "\n"
-                + String.format(Locale.US, "screen %dx%d capture %dx%d gap %dms wait %dms retries %d keys 1@%.0f,%.0f 0@%.0f,%.0f\n",
-                realW, realH, capW, capH, player.gapMs, player.waitMs, player.retries, brain.keyX[1], brain.keyY[1], brain.keyX[0], brain.keyY[0])
+                + String.format(Locale.US, "v12.7 screen %dx%d capture %dx%d fps %d gap %dms wait %dms answers %d retries %d keys %b 1@%.0f,%.0f 0@%.0f,%.0f\n",
+                realW, realH, capW, capH, fps, player.gapMs, player.waitMs, player.answers, player.retries, brain.keysOk, brain.keyX[1], brain.keyY[1], brain.keyX[0], brain.keyY[0])
                 + plog;
         final long t0 = recStart;
         new Thread(() -> {
@@ -268,8 +273,8 @@ public class DiceService extends Service {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { resetReq = true; status.setText("Watching…"); lastMsg = ""; }
-            else { status.setText("Stopped"); if (player.retries > 0 || player.rounds > 0) saveRecording("stopped"); }
+            if (running) { resetReq = true; status.setText("Watching…"); }
+            else { status.setText("Stopped · saved Download/dice_debug zip"); saveRecording("stopped: " + player.diag()); }
         });
         // long-press START: forget what was learned (resting spot, typing gap, wait)
         runBtn.setOnLongClickListener(v -> {
@@ -278,7 +283,7 @@ public class DiceService extends Service {
             status.setText("Forgot the learned settings");
             return true;
         });
-        close.setOnClickListener(v -> stopSelf());
+        close.setOnClickListener(v -> { if (running) saveRecording("closed: " + player.diag()); running = false; stopSelf(); });
         panelLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

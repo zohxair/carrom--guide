@@ -34,7 +34,7 @@ final class DiceBrain {
     static boolean white(int c) { return (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) > 200 && (c & 0xff) > 200; }
     /** pip ink: clearly darker than the white face (pips are dark navy) */
     static boolean dark(int c) { return (c >> 16 & 0xff) + (c >> 8 & 0xff) + (c & 0xff) < 420; }
-    float squareTol = 0.08f;               // how far from square a settled die may be
+    float squareTol = 0.12f;               // how far from square a settled die may be
 
     /** Runs of counts >= minCount, merging gaps up to gap. */
     static List<int[]> runs(int[] c, int from, int to, int minCount, int gap) {
@@ -52,49 +52,84 @@ final class DiceBrain {
     }
 
     // ================= keypad =================
-    /** The keypad's white digits: the bottom 4 rows of glyphs, 3 columns. */
+    /**
+     * The keypad: rows 1 2 3 / 4 5 6 / 7 8 9 have white digits on purple keys, three per row. The bottom row
+     * (0 and backspace) is styled differently (dimmer digit, pink icon), so it is placed one row-spacing below
+     * the 7 8 9 row instead of being looked for.
+     */
     boolean findKeys() {
-        int y0 = (int) (h * 0.50f), y1 = (int) (h * 0.985f);
+        int y0 = (int) (h * 0.45f), y1 = (int) (h * 0.985f);
         int[] rowC = new int[h];
         for (int y = y0; y < y1; y++) for (int x = 0; x < w; x += 2) if (white(rgb(x, y))) rowC[y]++;
         List<int[]> rows = runs(rowC, y0, y1, 2, 4);
-        // keep glyph-sized rows (not the big typed number), take the last four
+        // glyph-sized rows (not dice, not the big typed number) that hold three separate digits
         List<int[]> glyph = new ArrayList<>();
-        for (int[] r : rows) { int hh = r[1] - r[0] + 1; if (hh >= h * 0.008f && hh <= h * 0.04f) glyph.add(r); }
-        if (glyph.size() < 4) { why = "keypad rows " + glyph.size(); return false; }
-        // the lowest 4 evenly spaced rows with 3 columns of digits (skips a nav bar or anything else below)
-        for (int end = glyph.size(); end >= 4; end--) {
-            List<int[]> four = glyph.subList(end - 4, end);
-            float d1 = mid(four.get(1)) - mid(four.get(0)), d2 = mid(four.get(2)) - mid(four.get(1)), d3 = mid(four.get(3)) - mid(four.get(2));
-            if (d1 < h * 0.03f || Math.abs(d1 - d2) > 0.2f * d1 || Math.abs(d3 - d2) > 0.25f * d2) { why = "keypad spacing"; continue; }
+        List<float[]> glyphX = new ArrayList<>();
+        for (int[] r : rows) {
+            int hh = r[1] - r[0] + 1;
+            if (hh < h * 0.008f || hh > h * 0.04f) continue;
             int[] colC = new int[w];
-            for (int y = four.get(0)[0]; y <= four.get(2)[1]; y++) for (int x = 0; x < w; x++) if (white(rgb(x, y))) colC[x]++;
-            List<int[]> cols = runs(colC, 0, w, 2, (int) (w * 0.04f));
-            if (cols.size() != 3) { why = "keypad cols " + cols.size(); continue; }
-            float[] cx = new float[3], cy = new float[4];
-            for (int i = 0; i < 3; i++) cx[i] = mid(cols.get(i));
-            for (int i = 0; i < 4; i++) cy[i] = mid(four.get(i));
+            for (int y = r[0]; y <= r[1]; y++) for (int x = 0; x < w; x++) if (white(rgb(x, y))) colC[x]++;
+            List<int[]> cols = runs(colC, 0, w, 1, (int) (w * 0.04f));
+            if (cols.size() != 3) continue;
+            glyph.add(r);
+            glyphX.add(new float[]{mid(cols.get(0)), mid(cols.get(1)), mid(cols.get(2))});
+        }
+        if (glyph.size() < 3) { why = "digit rows " + glyph.size(); return false; }
+        // the lowest three evenly spaced rows with matching columns
+        for (int end = glyph.size(); end >= 3; end--) {
+            int i0 = end - 3;
+            float m0 = mid(glyph.get(i0)), m1 = mid(glyph.get(i0 + 1)), m2 = mid(glyph.get(i0 + 2));
+            float d1 = m1 - m0, d2 = m2 - m1;
+            if (d1 < h * 0.03f || d1 > h * 0.15f || Math.abs(d1 - d2) > 0.2f * d1) { why = "keypad spacing"; continue; }
+            float[] cx = new float[3];
+            boolean ok = true;
+            for (int c = 0; c < 3; c++) {
+                float a0 = glyphX.get(i0)[c], a1 = glyphX.get(i0 + 1)[c], a2 = glyphX.get(i0 + 2)[c];
+                if (Math.abs(a0 - a1) > w * 0.04f || Math.abs(a1 - a2) > w * 0.04f) ok = false;
+                cx[c] = (a0 + a1 + a2) / 3f;
+            }
+            if (!ok) { why = "keypad columns"; continue; }
+            float sp = (m2 - m0) / 2f;
+            float[] cy = {m0, m1, m2, m2 + sp};
+            if (cy[3] >= h - 2) { why = "keypad off screen"; continue; }
             for (int d = 1; d <= 9; d++) { keyX[d] = cx[(d - 1) % 3]; keyY[d] = cy[(d - 1) / 3]; }
             keyX[0] = cx[1]; keyY[0] = cy[3];
             keyX[10] = cx[2]; keyY[10] = cy[3];
-            keyTop = four.get(0)[0];
+            keyTop = glyph.get(i0)[0];
             keysOk = true;
+            learnScreen(cx);
             why = "";
             return true;
         }
         return false;
     }
+    static float mid(int[] r) { return (r[0] + r[1]) / 2f; }
 
     // ================= screen state =================
-    /** The game's blue background down the left edge (the results screen is black). */
-    boolean gameScreen() {
-        int ok = 0, n = 0;
-        for (int y = h / 4; y < h * 3 / 4; y += Math.max(1, h / 20)) {
-            int c = rgb(2, y), r = c >> 16 & 0xff, b = c & 0xff;
-            n++;
-            if (b > r + 30 && b > 70) ok++;
+    // Colours sampled on the keypad when it was found (on each key, beside its digit). The game is on screen
+    // while most of them still match; the results screen has no keypad. No fixed colours, so a darker or
+    // lighter theme doesn't matter.
+    private final int[] refX = new int[10], refY = new int[10], refC = new int[10];
+
+    private void learnScreen(float[] cx) {
+        int dx = (int) ((cx[1] - cx[0]) * 0.30f);
+        for (int d = 0; d <= 9; d++) {
+            refX[d] = Math.min(w - 1, (int) keyX[d] + dx);
+            refY[d] = (int) keyY[d];
+            refC[d] = rgb(refX[d], refY[d]);
         }
-        return ok * 3 >= n * 2;
+    }
+
+    boolean gameScreen() {
+        if (!keysOk) return false;
+        int ok = 0;
+        for (int d = 0; d <= 9; d++) {
+            int c = rgb(refX[d], refY[d]), r = refC[d];
+            int diff = Math.abs((c >> 16 & 0xff) - (r >> 16 & 0xff)) + Math.abs((c >> 8 & 0xff) - (r >> 8 & 0xff)) + Math.abs((c & 0xff) - (r & 0xff));
+            if (diff <= 70) ok++;
+        }
+        return ok >= 7;
     }
 
     /** Mean die size (px) of the last reading. */
@@ -130,7 +165,6 @@ final class DiceBrain {
         return (x1 - x0 + 2f) / (yb - ya + 2f);
     }
 
-    static float mid(int[] r) { return (r[0] + r[1]) / 2f; }
 
     // ================= dice =================
     private final int[] rowW = new int[4096], colW = new int[4096];
