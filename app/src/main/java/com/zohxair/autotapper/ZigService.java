@@ -50,7 +50,7 @@ public class ZigService extends Service {
     private float rx = 0.906f, ry = -0.423f;     // up-right
     private float lx = -0.755f, ly = -0.656f;    // up-left
     private static final float PROBE_START_W = 0.04f;       // start clear of the ball
-    private static final float LATENCY = 0.10f;    // screen frame -> game reacts to our tap, seconds
+    private float latency = 0.10f;                 // screen frame -> game reacts to our tap, seconds (learned)
 
     private WindowManager wm;
     private float density;
@@ -85,6 +85,10 @@ public class ZigService extends Service {
     private final float[][] shortH = new float[2][40];     // usual 'side' probe length, per direction
     private final int[] shortN = new int[2], shortP = new int[2];
     private final float[] cornerH = new float[15];
+    private final float[] latH = new float[15];
+    private int latN = 0, latP = 0;
+    private float tapT = -1, tapAge = 0, newAtTap = 0;   // for measuring when the turn really happened
+    private android.content.SharedPreferences prefs;
     private int cornerN = 0, cornerP = 0;
     private int taps = 0;
 
@@ -92,6 +96,8 @@ public class ZigService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        prefs = getSharedPreferences("zig", MODE_PRIVATE);
+        latency = prefs.getFloat("latency", 0.10f);
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -226,29 +232,47 @@ public class ZigService extends Service {
             int dR = probe(bx, by, rx, ry, w, h), dL = probe(bx, by, lx, ly, w, h);
             if (pn == pT.length) { System.arraycopy(pT, 1, pT, 0, pn - 1); System.arraycopy(pR, 1, pR, 0, pn - 1); System.arraycopy(pL, 1, pL, 0, pn - 1); pn--; }
             pT[pn] = t; pR[pn] = dR; pL[pn] = dL; pn++;
-            if (t < lockUntil) { post("Turning…"); return; }
+            boolean locked = t < lockUntil;
             if (pn < 3) return;
 
             // 4. the way it rolls = the probe that is shrinking
             float sR = slope(pT, pR, pn), sL = slope(pT, pL, pn);
             int travel = dir;
-            if (t >= forceUntil && Math.min(sR, sL) < -0.03f * w) travel = sR < sL ? 1 : -1;
+            if (!locked && t >= forceUntil && Math.min(sR, sL) < -0.03f * w) travel = sR < sL ? 1 : -1;
             if (travel == 0) { post("Waiting for the ball to roll"); return; }
             float dT = travel > 0 ? dR : dL, dO = travel > 0 ? dL : dR;
             if (travel != dir) { dir = travel; tn = 0; D0 = -1; fresh = 0; }
 
             // ignore one-frame glitches in the probe (dark specks, the ball's edge)
-            if (tn >= 3) {
+            if (!locked && tn >= 3) {
                 float sl = slope(tT, tD, tn), mt = 0, md = 0;
                 for (int i = 0; i < tn; i++) { mt += tT[i]; md += tD[i]; }
                 float pred = md / tn + sl * (t - mt / tn);
                 if (Math.abs(dT - pred) > 10 && dT < pred && glitches < 2) { glitches++; return; }
                 if (glitches >= 2 && Math.abs(dT - pred) > 10) tn = 0;
             }
+            if (!locked) {
             glitches = 0;
             if (tn == tT.length) { System.arraycopy(tT, 1, tT, 0, tn - 1); System.arraycopy(tD, 1, tD, 0, tn - 1); tn--; }
             tT[tn] = t; tD[tn] = dT; tn++;
             if (tn >= 3) { float vm = -slope(tT, tD, tn); if (vm > 0) vg = vg == 0 ? vm : 0.7f * vg + 0.3f * vm; }
+            }
+
+            if (tapT >= 0) {
+                float dNew = dT;                                   // dir was flipped at the tap
+                if (!locked && dNew < newAtTap - 6 && vg > 0) {
+                    float turnT = t - (newAtTap - dNew) / vg;      // when it started rolling the new way
+                    float lat = turnT - tapT - tapAge;
+                    if (lat > 0.03f && lat < 0.25f) {
+                        latH[latP] = lat; latP = (latP + 1) % latH.length; latN = Math.min(latN + 1, latH.length);
+                        if (latN >= 3) latency = Math.max(0.05f, Math.min(0.20f, median(latH, latN)));
+                        prefs.edit().putFloat("latency", latency).apply();
+                    }
+                    tapT = -1;
+                } else if (t - tapT > 0.5f) tapT = -1;
+            }
+
+            if (locked) { post("Turning…"); return; }
 
             // 5. corner: when the next branch opens, the distance left ahead is the corner's size
             int oi = travel > 0 ? 1 : 0;                       // index of the other direction
@@ -265,15 +289,16 @@ public class ZigService extends Service {
             }
 
             // 6. turn in the middle of the corner, early by the tap delay
-            float lead = vg * (LATENCY + (nowNs - ftNs) / 1e9f);
+            float lead = vg * (latency + (nowNs - ftNs) / 1e9f);
             if (D0 > 0 && dT - lead <= D0 / 2f + adjust) {
+                tapT = t; tapAge = (nowNs - ftNs) / 1e9f; newAtTap = dO;
                 boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.75f);
                 taps++;
                 dir = -dir; tn = 0; D0 = -1; fresh = 0;
-                lockUntil = t + LATENCY + 0.03f; forceUntil = t + LATENCY + 0.15f;
+                lockUntil = t + latency + 0.03f; forceUntil = t + latency + 0.15f;
                 if (!ok) main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
             }
-            post("Running · taps " + taps + " · ahead " + (int) dT + " · corner " + (D0 > 0 ? (int) D0 : 0));
+            post("Running · taps " + taps + " · delay " + (int) (latency * 1000) + "ms · corner " + (D0 > 0 ? (int) D0 : 0));
         } finally {
             img.close();
         }
@@ -330,7 +355,7 @@ public class ZigService extends Service {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { pn = 0; tn = 0; t0 = 0; dir = 0; D0 = -1; fresh = 0; lockUntil = -9; forceUntil = -9; taps = 0; vg = 0; }
+            if (running) { pn = 0; tn = 0; t0 = 0; dir = 0; D0 = -1; fresh = 0; lockUntil = -9; forceUntil = -9; taps = 0; vg = 0; tapT = -1; }
             else status.setText("Stopped");
         });
         earlier.setOnClickListener(v -> { adjust = Math.min(40, adjust + 2); updateAdj(); });
