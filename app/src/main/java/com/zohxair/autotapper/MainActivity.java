@@ -31,6 +31,12 @@ public class MainActivity extends Activity {
         bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
 
+        Button piano = new Button(this);
+        piano.setText("Start Piano Bot");
+        piano.setTextSize(18);
+        piano.setOnClickListener(v -> { mode = PianoService.class; begin(); });
+        root.addView(piano);
+
         Button reflex = new Button(this);
         reflex.setText("Start Color Reflex Bot");
         reflex.setTextSize(18);
@@ -76,6 +82,9 @@ public class MainActivity extends Activity {
                 + "If the ball falls off the outside of a corner, tap EARLIER. "
                 + "If it falls off the side just after turning, tap LATER. "
                 + "Keep the panel near the top of the screen.\n\n"
+                + "Piano Bot\n"
+                + "Tap START on the panel first, then start Piano. It only taps on the game screen while tiles "
+                + "are scrolling, taps each white tile once, and stops by itself at game over.\n\n"
                 + "Color Reflex Bot\n"
                 + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
                 + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
