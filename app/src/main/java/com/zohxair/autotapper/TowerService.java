@@ -23,25 +23,19 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * Plays "Tower Stack". The camera keeps the tower's top corner in one place; each new block appears at the
- * top-left or top-right and slides straight toward it. The block's top corner is always the highest thing
- * on screen, so the bot tracks that corner, predicts the exact moment it is directly above the tower's top
- * corner, and taps early by the phone's touch delay. After each drop it sees where the block actually
- * stopped and learns the delay (median of recent drops, saved).
- * Nothing is drawn over the game except the small control panel, because the screen capture would see it.
+ * Plays "Tower Stack". All the seeing and deciding is in {@link TowerBrain}; this service captures the screen,
+ * sends the taps at the exact moment, keeps the learned delay, shows a small panel at the bottom-left (out of
+ * the way of the blocks) and keeps a flight recorder that is saved to Downloads when the round ends.
  */
 public class TowerService extends Service {
     private static final int SCALE = 2;
@@ -60,30 +54,23 @@ public class TowerService extends Service {
     private Button runBtn;
     private SharedPreferences prefs;
 
-    private int realW, realH;
-    private volatile int panL = -1, panT = -1, panR = -1, panB = -1;   // our panel, capture px (never treat it as a block)
+    private int realW, realH, capW, capH;
+    private float tapX, tapY;
     private volatile boolean running = false;
-    private volatile float delay = 0.060f;      // learned: our tap -> game drops the block, seconds
-    private volatile float trim = 0f;           // manual EARLIER/LATER
+    private final TowerBrain brain = new TowerBrain();
+    private byte[] px;
+    private float maxHz = 0;
+    private long notGameSince = 0;
+    private boolean savedThisRound = false;
 
-    // background colour per row (the backdrop is a vertical gradient)
-    private int[] bg = null;
-
-    // tracking (capture thread)
-    private final long[] hT = new long[20];
-    private final float[] hX = new float[20];
-    private int hn = 0;
-    private float prevBx = -1;
-    private float towerX = -1;                  // tower's top corner x for the current block
-    private boolean dropped = false;            // already tapped for the current block
-    private volatile long tapAt = 0;
-    private long firedAt = 0;
-    private float firedV = 0;
-    private float stopPrev = -1;
-    private int drops = 0;
-    private String lastErr = "";
-    private final float[] latHist = new float[15];
-    private int latN = 0, latPos = 0;
+    // ---- flight recorder: last ~1-2 s of small frames + every frame's decisions ----
+    private static final int REC = 120, RS = 3;
+    private byte[][] recFrames;
+    private final long[] recT = new long[REC];
+    private int recW, recH, recPos = 0, recN = 0;
+    private final String[] logRing = new String[2500];
+    private int logPos = 0, logN = 0;
+    private long recStart = 0;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -92,15 +79,19 @@ public class TowerService extends Service {
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
         prefs = getSharedPreferences("tower", MODE_PRIVATE);
-        if (prefs.getInt("v", 0) < 2) prefs.edit().clear().putInt("v", 2).apply();   // forget values learned while the panel bug was there
-        delay = prefs.getFloat("delay", 0.060f);
-        trim = prefs.getFloat("trim", 0f);
+        if (prefs.getInt("v", 0) < 3) prefs.edit().clear().putInt("v", 3).apply();   // new bot: forget the old values
+        loadDelay();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(m);
         realW = m.widthPixels;
         realH = m.heightPixels;
+        capW = realW / SCALE;
+        capH = realH / SCALE;
+        brain.setSize(capW, capH);
+        tapX = realW * 0.82f;          // anywhere counts as a tap; this spot is clear of the panel and the blocks
+        tapY = realH * 0.90f;
         buildPanel();
 
         MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -109,199 +100,175 @@ public class TowerService extends Service {
         thread = new HandlerThread("tower");
         thread.start();
         Handler bgH = new Handler(thread.getLooper());
-        tapThread = new HandlerThread("towerTap", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        bgH.post(TowerService::boostThisThread);
+        tapThread = new HandlerThread("towerTap");
         tapThread.start();
         tapHandler = new Handler(tapThread.getLooper());
+        tapHandler.post(TowerService::boostThisThread);
         projection.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() { main.post(TowerService.this::stopSelf); }
         }, bgH);
-        int w = realW / SCALE, h = realH / SCALE;
-        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+        reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
         reader.setOnImageAvailableListener(this::onFrame, bgH);
-        display = projection.createVirtualDisplay("towerbot", w, h, m.densityDpi / SCALE,
+        display = projection.createVirtualDisplay("towerbot", capW, capH, Math.max(1, m.densityDpi / SCALE),
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, bgH);
         return START_NOT_STICKY;
     }
 
-    // ---------- pixels ----------
-    private ByteBuffer buf;
-    private int rs, ps;
-    private int px(int x, int y) {
-        int o = y * rs + x * ps;
-        return ((buf.get(o) & 0xff) << 16) | ((buf.get(o + 1) & 0xff) << 8) | (buf.get(o + 2) & 0xff);
-    }
-    private static int dist(int a, int b) {
-        return Math.abs((a >> 16 & 0xff) - (b >> 16 & 0xff)) + Math.abs((a >> 8 & 0xff) - (b >> 8 & 0xff)) + Math.abs((a & 0xff) - (b & 0xff));
-    }
-    private static boolean isWhite(int c) {     // score digits
-        return (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) > 200 && (c & 0xff) > 200;
-    }
-    private boolean isObj(int x, int y) {
-        int c = px(x, y);
-        return !isWhite(c) && dist(c, bg[y]) > 45;
-    }
-
-    /** Learn the backdrop colour of each row from the screen edges (where they agree). */
-    private void updateBackground(int w, int h) {
-        if (bg == null) { bg = new int[h]; Arrays.fill(bg, -1); }
-        for (int y = 0; y < h; y++) {
-            int l = px(1, y), r = px(w - 2, y);
-            if (dist(l, r) < 25) bg[y] = l;
-            else if (bg[y] == -1) bg[y] = dist(l, 0x4b3f9a) < dist(r, 0x4b3f9a) ? l : r;
+    private static void boostThisThread() {
+        try { android.os.Process.setThreadPriority(-19); }
+        catch (Throwable t) {
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY); } catch (Throwable ignored) { }
         }
     }
 
-    // ---------- main loop ----------
-    private final int[] ytop = new int[4096];
+    // ---------- learned delay ----------
+    private void loadDelay() {
+        brain.trim = prefs.getFloat("trim", 0f);
+        String s = prefs.getString("lat", "");
+        brain.latN = 0; brain.latPos = 0;
+        if (!s.isEmpty()) for (String p : s.split(",")) {
+            try {
+                float v = Float.parseFloat(p);
+                if (v > 0.01f && v < 0.3f && brain.latN < brain.latHist.length) { brain.latHist[brain.latN++] = v; }
+            } catch (NumberFormatException ignored) { }
+        }
+        brain.latPos = brain.latN % brain.latHist.length;
+    }
 
+    private void saveDelay() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < brain.latN; i++) { if (i > 0) sb.append(','); sb.append(String.format(Locale.US, "%.4f", brain.latHist[i])); }
+        prefs.edit().putString("lat", sb.toString()).putFloat("trim", brain.trim).apply();
+    }
+
+    // ---------- capture thread ----------
     private void onFrame(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
         try {
             if (!running) return;
             Image.Plane plane = img.getPlanes()[0];
-            buf = plane.getBuffer();
-            rs = plane.getRowStride();
-            ps = plane.getPixelStride();
-            int w = img.getWidth(), h = img.getHeight();
+            ByteBuffer buf = plane.getBuffer();
+            buf.rewind();
+            int n = buf.remaining();
+            if (px == null || px.length < n) px = new byte[n];
+            buf.get(px, 0, n);
+            brain.px = px;
+            brain.rs = plane.getRowStride();
+            brain.ps = plane.getPixelStride();
             long now = System.nanoTime();
             long ft = img.getTimestamp();
-            if (Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;
-            updateBackground(w, h);
+            if (ft <= 0 || Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;
+            if (recStart == 0) recStart = ft;
+            record(ft);
 
-            // highest object pixel in each column
-            // new blocks appear high up at the sides; the score sits in the middle above 31% height
-            int y0 = (int) (h * 0.20f), y1 = (int) (h * 0.95f), yScore = (int) (h * 0.31f);
-            int sL = (int) (w * 0.22f), sR = (int) (w * 0.78f);
-            int minY = Integer.MAX_VALUE;
-            for (int x = 3; x < w - 3; x++) {
-                int yt = Integer.MAX_VALUE;
-                int ys = (x > sL && x < sR) ? yScore : y0;
-                boolean underPanel = x >= panL && x <= panR;
-                for (int y = ys; y < y1; y++) {
-                    if (underPanel && y >= panT && y <= panB) continue;
-                    if (isObj(x, y)) { yt = y; break; }
+            // the round is over (results screen etc.): save the recording once and get ready for the next round
+            if (!brain.gameScreen()) {
+                if (notGameSince == 0) notGameSince = ft;
+                if (ft - notGameSince > 1_200_000_000L && brain.drops > 0 && !savedThisRound) {
+                    savedThisRound = true;
+                    log(String.format(Locale.US, "%d ROUND OVER drops=%d perfect=%d", (ft - recStart) / 1_000_000L, brain.drops, brain.perfects));
+                    final String sum = brain.status;
+                    saveRecording("round over · " + sum);
+                    brain.reset();
                 }
-                ytop[x] = yt;
-                if (yt < minY) minY = yt;
+                post("Waiting for the game…");
+                return;
             }
-            if (minY == Integer.MAX_VALUE) { post("Can't see the tower"); return; }
-            float bx = peakX(w, minY, -1, 0);
+            notGameSince = 0;
+            savedThisRound = false;
 
-            // a new block appeared: the highest point jumped sideways
-            if (prevBx >= 0 && Math.abs(bx - prevBx) > w * 0.25f) newBlock(w, bx);
-            prevBx = bx;
-            if (towerX < 0) {
-                if (Math.abs(bx - w / 2f) > w * 0.3f) newBlock(w, bx);
-                else { post("Waiting for a block to appear"); return; }
-            }
-
-            // after our drop: where did the block stop? learn the delay from it
-            if (dropped && firedAt != 0 && now - firedAt > 40_000_000L) {
-                if (stopPrev >= 0 && Math.abs(bx - stopPrev) < 0.6f) {
-                    float errPx = bx - towerX;
-                    float errT = errPx / firedV;                 // + = dropped late
-                    float lat = delay + trim + errT;
-                    if (Math.abs(errT) < 0.12f && lat > 0 && lat < 0.3f) learn(lat - trim);
-                    lastErr = String.format(Locale.US, " · last %+.0f px", errPx * SCALE);
-                    firedAt = 0;
-                    main.post(this::updateDelay);
-                }
-                stopPrev = bx;
-                if (now - firedAt > 600_000_000L) firedAt = 0;
-            }
-            if (dropped || tapAt != 0) { post("Drops " + drops + lastErr); return; }
-
-            // track the block's corner and predict when it is above the tower's corner
-            if (hn >= 2) {                     // it turned round at the end of its slide: start a fresh fit
-                float d1 = hX[hn - 1] - hX[hn - 2], d2 = bx - hX[hn - 1];
-                if (Math.abs(d2) > 0.5f && Math.abs(d1) > 0.5f && Math.signum(d1) != Math.signum(d2)) hn = 0;
-            }
-            if (hn >= 1 && Math.abs(bx - hX[hn - 1]) < 0.3f) hn = 0;   // not moving yet (appearing)
-            if (hn == hT.length) { System.arraycopy(hT, 1, hT, 0, hn - 1); System.arraycopy(hX, 1, hX, 0, hn - 1); hn--; }
-            hT[hn] = ft; hX[hn] = bx; hn++;
-            if (hn < 4) { post("Tracking · drops " + drops + lastErr); return; }
-            double mt = 0, mx = 0;
-            for (int i = 0; i < hn; i++) { mt += (hT[i] - hT[0]) / 1e9; mx += hX[i]; }
-            mt /= hn; mx /= hn;
-            double num = 0, den = 0;
-            for (int i = 0; i < hn; i++) { double du = (hT[i] - hT[0]) / 1e9 - mt; num += du * (hX[i] - mx); den += du * du; }
-            if (den <= 0) return;
-            float v = (float) (num / den);
-            if (Math.abs(v) < 5) return;
-            float xNow = (float) (mx + v * ((hT[hn - 1] - hT[0]) / 1e9 - mt));
-            float dt = (towerX - xNow) / v;
-            if (dt < -0.02f) { hn = 0; post("Missed it, waiting for it to come back"); return; }   // already past
-            long hitAt = hT[hn - 1] + (long) (dt * 1e9);
-            long fireAt = hitAt - (long) ((delay + trim) * 1e9);
-            long until = fireAt - now;
-            if (until < 35_000_000L) {
-                tapAt = Math.max(fireAt, now);
-                firedV = v;
-                dropped = true;
-                tapHandler.post(this::fireTap);
-            }
-            post(String.format(Locale.US, "Drops %d · speed %.0f%s", drops, Math.abs(v) * SCALE, lastErr));
+            boolean schedule = brain.onFrame(ft, now);
+            if (schedule) tapHandler.post(this::fireTap);
+            if (brain.learned) { brain.learned = false; saveDelay(); main.post(this::updateDelay); }
+            log(String.format(Locale.US, "%d lag=%.1f %s", (ft - recStart) / 1_000_000L, (now - ft) / 1e6, brain.logLine));
+            post(brain.status);
         } finally {
             img.close();
         }
     }
 
-    /** x of the highest point among columns within 1px of level, optionally away from column 'avoid'. */
-    private float peakX(int w, int level, float avoid, float minGap) {
-        float sum = 0; int n = 0;
-        for (int x = 3; x < w - 3; x++) {
-            if (avoid >= 0 && Math.abs(x - avoid) <= minGap) continue;
-            if (ytop[x] <= level + 1) { sum += x; n++; }
-        }
-        return n > 0 ? sum / n : -1;
-    }
-
-    /** A block just appeared at bx: the tower's top corner is the highest point well away from it. */
-    private void newBlock(int w, float bx) {
-        float gap = w * 0.25f;
-        int best = Integer.MAX_VALUE;
-        for (int x = 3; x < w - 3; x++) if (Math.abs(x - bx) > gap && ytop[x] < best) best = ytop[x];
-        if (best == Integer.MAX_VALUE) return;
-        towerX = peakX(w, best, bx, gap);
-        hn = 0;
-        dropped = false;
-        tapAt = 0;
-    }
-
+    /** Tap thread: wait for the exact moment (the brain may still move it a little), then tap. */
     private void fireTap() {
-        long at = tapAt;
-        if (at == 0) return;
-        long wait;
-        while ((wait = at - System.nanoTime()) > 2_000_000L) LockSupport.parkNanos(wait - 1_500_000L);
-        while (System.nanoTime() < at) { }
-        firedAt = System.nanoTime();
-        boolean ok = TapAccessibility.tap(realW / 2f, realH * 0.85f);
+        while (true) {
+            long at = brain.fireAt;
+            if (at == 0) return;
+            long wait = at - System.nanoTime();
+            if (wait <= 0) break;
+            if (wait > 2_000_000L) LockSupport.parkNanos(wait - 1_500_000L);
+        }
+        brain.firedAt = System.nanoTime();
+        boolean ok = TapAccessibility.tap(tapX, tapY, 25);
+        log(String.format(Locale.US, "%d TAP sent%s", (brain.firedAt - recStart) / 1_000_000L, ok ? "" : " FAILED"));
         if (!ok) main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
-        else drops++;
-        stopPrev = -1;
-        tapAt = 0;
     }
-
-    private void learn(float lat) {
-        latHist[latPos] = lat;
-        latPos = (latPos + 1) % latHist.length;
-        latN = Math.min(latN + 1, latHist.length);
-        float[] c = Arrays.copyOf(latHist, latN);
-        Arrays.sort(c);
-        float med = c[latN / 2];
-        delay = clamp(latN < 3 ? 0.5f * delay + 0.5f * med : med, 0f, 0.25f);
-        prefs.edit().putFloat("delay", delay).apply();
-    }
-
-    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
     private long lastUi = 0;
     private void post(String msg) {
         long t = SystemClock.uptimeMillis();
-        if (t - lastUi < 120) return;
+        if (t - lastUi < 150) return;
         lastUi = t;
         main.post(() -> { if (!status.getText().toString().startsWith("Tap FAILED")) status.setText(msg); });
+    }
+
+    // ---------- flight recorder ----------
+    private void log(String s) { logRing[logPos] = s; logPos = (logPos + 1) % logRing.length; logN = Math.min(logN + 1, logRing.length); }
+
+    private void record(long ft) {
+        if (recFrames == null) { recW = capW / RS; recH = capH / RS; recFrames = new byte[REC][recW * recH * 3]; }
+        byte[] d = recFrames[recPos];
+        int rs = brain.rs, ps = brain.ps, k = 0;
+        for (int y = 0; y < recH; y++) {
+            int o0 = (y * RS) * rs;
+            for (int x = 0; x < recW; x++) {
+                int o = o0 + (x * RS) * ps;
+                d[k++] = px[o]; d[k++] = px[o + 1]; d[k++] = px[o + 2];
+            }
+        }
+        recT[recPos] = ft;
+        recPos = (recPos + 1) % REC; recN = Math.min(recN + 1, REC);
+    }
+
+    private void saveRecording(String why) {
+        if (recN == 0) return;
+        final int n = recN, start = (recPos - recN + REC) % REC, w = recW, h = recH;
+        final byte[][] frames = new byte[n][];
+        final long[] ts = new long[n];
+        for (int i = 0; i < n; i++) { frames[i] = recFrames[(start + i) % REC].clone(); ts[i] = recT[(start + i) % REC]; }
+        final StringBuilder lg = new StringBuilder("reason: " + why + "\n");
+        lg.append(String.format(Locale.US, "screen %dx%d capture %dx%d tap at %.0f,%.0f maxHz %.0f delay %.1fms trim %.1fms\n",
+                realW, realH, capW, capH, tapX, tapY, maxHz, brain.currentDelay() * 1000, brain.trim * 1000));
+        for (int i = 0; i < logN; i++) lg.append(logRing[(logPos - logN + i + logRing.length) % logRing.length]).append('\n');
+        final long t0 = recStart;
+        new Thread(() -> {
+            try {
+                String name = "tower_debug_" + new java.text.SimpleDateFormat("HHmmss", Locale.US).format(new java.util.Date()) + ".zip";
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/zip");
+                android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) return;
+                try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(getContentResolver().openOutputStream(uri))) {
+                    zip.putNextEntry(new java.util.zip.ZipEntry("log.txt"));
+                    zip.write(lg.toString().getBytes());
+                    zip.closeEntry();
+                    int[] argb = new int[w * h];
+                    for (int i = 0; i < n; i++) {
+                        byte[] d = frames[i];
+                        for (int p = 0, k = 0; p < w * h; p++, k += 3) argb[p] = 0xff000000 | ((d[k] & 0xff) << 16) | ((d[k + 1] & 0xff) << 8) | (d[k + 2] & 0xff);
+                        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(argb, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+                        zip.putNextEntry(new java.util.zip.ZipEntry(String.format(Locale.US, "f%03d_%d.jpg", i, (ts[i] - t0) / 1_000_000L)));
+                        bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, zip);
+                        zip.closeEntry();
+                        bm.recycle();
+                    }
+                }
+                main.post(() -> status.setText("Saved Download/" + name));
+            } catch (Exception e) {
+                main.post(() -> status.setText("Couldn't save debug file: " + e.getMessage()));
+            }
+        }).start();
     }
 
     // ---------- UI ----------
@@ -309,18 +276,13 @@ public class TowerService extends Service {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(Color.argb(230, 40, 40, 40));
-        int pad = (int) (6 * density);
+        int pad = (int) (5 * density);
         panel.setPadding(pad, pad, pad, pad);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView handle = new TextView(this);
-        handle.setText(" ≡ ");
-        handle.setTextColor(Color.LTGRAY);
-        handle.setTextSize(22);
-        row.addView(handle);
         runBtn = button("START");
-        runBtn.setTextSize(18);
+        runBtn.setTextSize(16);
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button close = button("X");
         row.addView(runBtn); row.addView(close);
@@ -331,13 +293,15 @@ public class TowerService extends Service {
         Button earlier = button("EARLIER");
         delayLabel = new TextView(this);
         delayLabel.setTextColor(Color.LTGRAY);
+        delayLabel.setTextSize(12);
         Button later = button("LATER");
         row2.addView(earlier); row2.addView(delayLabel); row2.addView(later);
         panel.addView(row2);
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
+        status.setTextSize(12);
         status.setText("Open Tower Stack, tap START, then start the round");
-        status.setMaxWidth((int) (260 * density));
+        status.setMaxWidth((int) (210 * density));
         panel.addView(status);
         updateDelay();
 
@@ -345,16 +309,19 @@ public class TowerService extends Service {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { towerX = -1; prevBx = -1; hn = 0; dropped = false; tapAt = 0; drops = 0; lastErr = ""; firedAt = 0; }
-            else status.setText("Stopped");
+            if (running) { brain.reset(); savedThisRound = false; notGameSince = 0; status.setText("Watching…"); }
+            else {
+                brain.fireAt = 0;
+                status.setText("Stopped · " + brain.status);
+                if (brain.drops > 0) saveRecording("stopped · " + brain.status);
+            }
         });
-        earlier.setOnClickListener(v -> { trim = clamp(trim + 0.002f, -0.05f, 0.05f); prefs.edit().putFloat("trim", trim).apply(); updateDelay(); });
-        later.setOnClickListener(v -> { trim = clamp(trim - 0.002f, -0.05f, 0.05f); prefs.edit().putFloat("trim", trim).apply(); updateDelay(); });
+        earlier.setOnClickListener(v -> { brain.trim = Math.min(0.06f, brain.trim + 0.003f); saveDelay(); updateDelay(); });
+        later.setOnClickListener(v -> { brain.trim = Math.max(-0.06f, brain.trim - 0.003f); saveDelay(); updateDelay(); });
         close.setOnClickListener(v -> stopSelf());
         delayLabel.setOnLongClickListener(v -> {
-            latN = 0; latPos = 0; trim = 0; delay = 0.060f;
-            prefs.edit().clear().apply();
-            updateDelay();
+            brain.latN = 0; brain.latPos = 0; brain.trim = 0;
+            saveDelay(); updateDelay();
             status.setText("Learning reset");
             return true;
         });
@@ -363,51 +330,54 @@ public class TowerService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-        panelLp.gravity = Gravity.BOTTOM | Gravity.START;
+        panelLp.gravity = Gravity.BOTTOM | Gravity.START;   // fixed: below the blocks, away from the tap spot
         panelLp.x = (int) (4 * density);
-        panelLp.y = (int) (24 * density);
+        panelLp.y = (int) (28 * density);
+        preferMaxRefresh(panelLp);
         wm.addView(panel, panelLp);
-        // keep the bot from ever mistaking its own panel for a block
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> updatePanelBounds());
         main.postDelayed(this::updatePanelBounds, 300);
-        handle.setOnTouchListener(new View.OnTouchListener() {
-            float sx, sy; int ox, oy;
-            @Override public boolean onTouch(View v, MotionEvent e) {
-                if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                    sx = e.getRawX(); sy = e.getRawY(); ox = panelLp.x; oy = panelLp.y;
-                } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                    panelLp.x = ox + (int) (e.getRawX() - sx);
-                    panelLp.y = oy - (int) (e.getRawY() - sy);   // gravity BOTTOM: y grows upwards
-                    wm.updateViewLayout(panel, panelLp);
-                    main.postDelayed(TowerService.this::updatePanelBounds, 50);
-                }
-                return true;
-            }
-        });
+    }
+
+    /** Ask for the screen's fastest refresh rate while the panel is up: blocks are seen sooner and more often. */
+    private void preferMaxRefresh(WindowManager.LayoutParams lp) {
+        try {
+            android.view.Display d = wm.getDefaultDisplay();
+            android.view.Display.Mode cur = d.getMode(), best = cur;
+            for (android.view.Display.Mode md : d.getSupportedModes())
+                if (md.getPhysicalWidth() == cur.getPhysicalWidth() && md.getPhysicalHeight() == cur.getPhysicalHeight()
+                        && md.getRefreshRate() > best.getRefreshRate()) best = md;
+            lp.preferredDisplayModeId = best.getModeId();
+            lp.preferredRefreshRate = best.getRefreshRate();
+            maxHz = best.getRefreshRate();
+        } catch (Throwable ignored) { }
     }
 
     private void updatePanelBounds() {
         int[] loc = new int[2];
         panel.getLocationOnScreen(loc);
         int m = 4 * SCALE;
-        panL = (loc[0] - m) / SCALE; panT = (loc[1] - m) / SCALE;
-        panR = (loc[0] + panel.getWidth() + m) / SCALE; panB = (loc[1] + panel.getHeight() + m) / SCALE;
+        brain.panL = (loc[0] - m) / SCALE; brain.panT = (loc[1] - m) / SCALE;
+        brain.panR = (loc[0] + panel.getWidth() + m) / SCALE; brain.panB = (loc[1] + panel.getHeight() + m) / SCALE;
     }
 
     private void updateDelay() {
-        delayLabel.setText(String.format(Locale.US, " %.0fms%s ", delay * 1000,
-                trim != 0 ? String.format(Locale.US, " %+.0f", trim * 1000) : ""));
+        delayLabel.setText(String.format(Locale.US, " %.0fms%s ", brain.currentDelay() * 1000,
+                brain.trim != 0 ? String.format(Locale.US, " (%+.0f)", brain.trim * 1000) : ""));
     }
 
     private Button button(String text) {
         Button b = new Button(this);
         b.setText(text);
         b.setTextColor(Color.WHITE);
+        b.setTextSize(13);
         b.setBackgroundColor(Color.TRANSPARENT);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
         int p = (int) (8 * density);
-        b.setPadding(p, 0, p, 0);
+        b.setPadding(p, (int) (6 * density), p, (int) (6 * density));
         return b;
     }
 
@@ -426,7 +396,7 @@ public class TowerService extends Service {
     @Override
     public void onDestroy() {
         running = false;
-        tapAt = 0;
+        brain.fireAt = 0;
         if (display != null) display.release();
         if (projection != null) projection.stop();
         if (reader != null) reader.close();
