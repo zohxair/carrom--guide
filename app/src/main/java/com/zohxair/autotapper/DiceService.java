@@ -39,6 +39,7 @@ import java.util.Locale;
 public class DiceService extends Service {
     private static final int SCALE = 2;
     private static final long PRESS_MS = 8;
+    private static final String VERSION = "12.8";
 
     private WindowManager wm;
     private float density;
@@ -217,7 +218,7 @@ public class DiceService extends Service {
         String plog;
         try { plog = player.log.toString(); } catch (Throwable e) { plog = "(log busy)"; }
         final String lg = "reason: " + why + "\n"
-                + String.format(Locale.US, "v12.7 screen %dx%d capture %dx%d fps %d gap %dms wait %dms answers %d retries %d keys %b 1@%.0f,%.0f 0@%.0f,%.0f\n",
+                + String.format(Locale.US, "v" + VERSION + " screen %dx%d capture %dx%d fps %d gap %dms wait %dms answers %d retries %d keys %b 1@%.0f,%.0f 0@%.0f,%.0f\n",
                 realW, realH, capW, capH, fps, player.gapMs, player.waitMs, player.answers, player.retries, brain.keysOk, brain.keyX[1], brain.keyY[1], brain.keyX[0], brain.keyY[0])
                 + plog;
         final long t0 = recStart;
@@ -267,13 +268,13 @@ public class DiceService extends Service {
         status.setTextColor(Color.LTGRAY);
         status.setTextSize(11);
         status.setMaxWidth((int) (150 * density));
-        status.setText("Open Dice Roll, tap START here, then start the game");
+        status.setText("v" + VERSION + " · open Dice Roll, tap START, then play");
         panel.addView(status);
         runBtn.setOnClickListener(v -> {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { resetReq = true; status.setText("Watching…"); }
+            if (running) { resetReq = true; status.setText("v" + VERSION + " · watching…"); }
             else { status.setText("Stopped · saved Download/dice_debug zip"); saveRecording("stopped: " + player.diag()); }
         });
         // long-press START: forget what was learned (resting spot, typing gap, wait)
@@ -283,6 +284,7 @@ public class DiceService extends Service {
             status.setText("Forgot the learned settings");
             return true;
         });
+        panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> updatePanelBounds());
         close.setOnClickListener(v -> { if (running) saveRecording("closed: " + player.diag()); running = false; stopSelf(); });
         panelLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -293,6 +295,15 @@ public class DiceService extends Service {
         panelLp.y = (int) (36 * density);
         preferMaxRefresh(panelLp);
         wm.addView(panel, panelLp);
+    }
+
+    /** Tell the reader where our own panel is, so its text is never mistaken for dice or digits. */
+    private void updatePanelBounds() {
+        int[] loc = new int[2];
+        panel.getLocationOnScreen(loc);
+        int m = 6 * SCALE;
+        brain.exL = (loc[0] - m) / SCALE; brain.exT = (loc[1] - m) / SCALE;
+        brain.exR = (loc[0] + panel.getWidth() + m) / SCALE; brain.exB = (loc[1] + panel.getHeight() + m) / SCALE;
     }
 
     private void preferMaxRefresh(WindowManager.LayoutParams lp) {

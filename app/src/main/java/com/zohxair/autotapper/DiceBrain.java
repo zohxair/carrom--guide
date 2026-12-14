@@ -22,6 +22,9 @@ final class DiceBrain {
     boolean keysOk = false;
     int keyTop = -1;                       // top of the keypad (dice are above this)
 
+    // the bot's own panel (capture px): ignored when looking for white
+    volatile int exL = -1, exT = -1, exR = -1, exB = -1;
+
     // last reading
     final int[] pips = new int[4];
     final int[][] box = new int[4][4];     // x0,y0,x1,y1 per die (TL, TR, BL, BR)
@@ -31,9 +34,11 @@ final class DiceBrain {
         int o = y * rs + x * ps;
         return ((px[o] & 0xff) << 16) | ((px[o + 1] & 0xff) << 8) | (px[o + 2] & 0xff);
     }
+    /** White, and not on the bot's own panel. */
+    boolean wpx(int x, int y) { return !(x >= exL && x <= exR && y >= exT && y <= exB) && white(rgb(x, y)); }
     static boolean white(int c) { return (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) > 200 && (c & 0xff) > 200; }
-    /** pip ink: clearly darker than the white face (pips are dark navy) */
-    static boolean dark(int c) { return (c >> 16 & 0xff) + (c >> 8 & 0xff) + (c & 0xff) < 420; }
+    /** pip ink: clearly darker than the white face (navy on screen; washed-out blue on camera footage) */
+    static boolean dark(int c) { return (c >> 16 & 0xff) + (c >> 8 & 0xff) + (c & 0xff) < 560; }
     float squareTol = 0.12f;               // how far from square a settled die may be
 
     /** Runs of counts >= minCount, merging gaps up to gap. */
@@ -171,22 +176,28 @@ final class DiceBrain {
 
     /** Reads the four dice. Returns the total (4..24) or -1 with the reason in 'why'. */
     int read() {
-        int yA = (int) (h * 0.24f), yB = keyTop > 0 ? keyTop - (int) (h * 0.02f) : (int) (h * 0.66f);
+        // from below the header (badge, timer text and dots are thinner than a die) down to the keypad
+        int yA = (int) (h * 0.10f), yB = keyTop > 0 ? keyTop - (int) (h * 0.02f) : (int) (h * 0.66f);
+        int eL = exL, eT = exT, eR = exR, eB = exB;
         for (int y = yA; y < yB; y++) {
             int c = 0;
-            for (int x = 0; x < w; x += 2) if (white(rgb(x, y))) c++;
+            boolean inEx = y >= eT && y <= eB;
+            for (int x = 0; x < w; x += 2) {
+                if (inEx && x >= eL && x <= eR) continue;
+                if (white(rgb(x, y))) c++;
+            }
             rowW[y] = c;
         }
         int minRow = Math.max(4, (int) (w * 0.04f));          // a die row is wide: two dice side by side
         List<int[]> rows = runs(rowW, yA, yB, minRow, 3);
         List<int[]> big = new ArrayList<>();
-        for (int[] r : rows) if (r[1] - r[0] + 1 >= h * 0.03f) big.add(r);
+        for (int[] r : rows) if (r[1] - r[0] + 1 >= h * 0.055f) big.add(r);
         if (big.size() < 2) { why = "rows " + big.size(); return -1; }
         int total = 0;
         for (int ri = 0; ri < 2; ri++) {
             int[] r = big.get(ri);
             for (int x = 0; x < w; x++) colW[x] = 0;
-            for (int y = r[0]; y <= r[1]; y += 2) for (int x = 0; x < w; x++) if (white(rgb(x, y))) colW[x]++;
+            for (int y = r[0]; y <= r[1]; y += 2) for (int x = 0; x < w; x++) if (wpx(x, y)) colW[x]++;
             List<int[]> cols = runs(colW, 0, w, Math.max(2, (r[1] - r[0]) / 8), 3);
             List<int[]> dice = new ArrayList<>();
             for (int[] c : cols) if (c[1] - c[0] + 1 >= w * 0.06f) dice.add(c);
@@ -196,7 +207,7 @@ final class DiceBrain {
                 int k = ri * 2 + ci;
                 // tight box of this die's white pixels
                 int x0 = w, x1 = -1, y0 = h, y1 = -1, wc = 0;
-                for (int y = r[0]; y <= r[1]; y++) for (int x = c[0]; x <= c[1]; x++) if (white(rgb(x, y))) {
+                for (int y = r[0]; y <= r[1]; y++) for (int x = c[0]; x <= c[1]; x++) if (wpx(x, y)) {
                     if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; wc++;
                 }
                 int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
