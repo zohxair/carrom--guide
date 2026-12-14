@@ -31,6 +31,12 @@ public class MainActivity extends Activity {
         bot.setOnClickListener(v -> { mode = ZigService.class; begin(); });
         root.addView(bot);
 
+        Button reflex = new Button(this);
+        reflex.setText("Start Color Reflex Bot");
+        reflex.setTextSize(18);
+        reflex.setOnClickListener(v -> { mode = ReflexService.class; begin(); });
+        root.addView(reflex);
+
         Button orbit = new Button(this);
         orbit.setText("Start Orbit Bot");
         orbit.setTextSize(18);
@@ -70,6 +76,9 @@ public class MainActivity extends Activity {
                 + "If the ball falls off the outside of a corner, tap EARLIER. "
                 + "If it falls off the side just after turning, tap LATER. "
                 + "Keep the panel near the top of the screen.\n\n"
+                + "Color Reflex Bot\n"
+                + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
+                + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
                 + "Orbit Bot\n"
                 + "Open the orbit game (tap to switch orbits), tap START on the panel, then start the round. "
                 + "It plans a safe route past every red arc it can see and switches rings at the right time. "

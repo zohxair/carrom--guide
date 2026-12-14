@@ -6,8 +6,8 @@ android {
         applicationId 'com.zohxair.autotapper'
         minSdk 26
         targetSdk 34
-        versionCode 19
-        versionName '10.1'
+        versionCode 20
+        versionName '11.0'
     }
     signingConfigs {
         fixed { storeFile file('signing.jks'); storePassword 'android'; keyAlias 'app'; keyPassword 'android' }
