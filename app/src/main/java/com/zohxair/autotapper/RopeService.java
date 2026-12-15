@@ -39,7 +39,7 @@ import java.util.concurrent.locks.LockSupport;
  */
 public class RopeService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "12.9";
+    private static final String VERSION = "13.1";
 
     private WindowManager wm;
     private float density;
@@ -232,8 +232,8 @@ public class RopeService extends Service {
         String blog;
         try { blog = brain.log.toString(); } catch (Throwable e) { blog = "(log busy)"; }
         final String lg = "reason: " + why + "\n"
-                + String.format(Locale.US, "v%s screen %dx%d capture %dx%d lat %.0fms k %.3f trim %+.0fms\n", VERSION,
-                realW, realH, capW, capH, brain.lat * 1000, brain.k, brain.trim * 1000) + blog;
+                + String.format(Locale.US, "v%s screen %dx%d capture %dx%d lat %.0fms k %.3f trim %+.0fms air %.0fms midU %.3f\n", VERSION,
+                realW, realH, capW, capH, brain.lat * 1000, brain.k, brain.trim * 1000, brain.air * 1000, brain.midU) + blog;
         final long t0 = recStart;
         new Thread(() -> {
             try {
