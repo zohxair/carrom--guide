@@ -37,6 +37,12 @@ public class MainActivity extends Activity {
         piano.setOnClickListener(v -> { mode = PianoService.class; begin(); });
         root.addView(piano);
 
+        Button rope = new Button(this);
+        rope.setText("Start Rope Jump Bot");
+        rope.setTextSize(18);
+        rope.setOnClickListener(v -> { mode = RopeService.class; begin(); });
+        root.addView(rope);
+
         Button dice = new Button(this);
         dice.setText("Start Dice Roll Bot");
         dice.setTextSize(18);
@@ -94,6 +100,13 @@ public class MainActivity extends Activity {
                 + "Color Reflex Bot\n"
                 + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
                 + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
+                + "Rope Jump Bot\n"
+                + "Open Rope Jump, tap START on the panel (bottom-left). It taps the start screen for you, then "
+                + "watches the rope: it turns bright when it comes over the top towards you, and from how long "
+                + "the last half-turn took it knows when the rope will sweep under the cube, so it jumps to be at "
+                + "the top right then. If it jumps a bit too early or late every time, use EARLIER / LATER "
+                + "(15 ms steps, long-press the number to reset). Saves Download/rope_debug_….zip when a game "
+                + "ends or you tap STOP.\n\n"
                 + "Dice Roll Bot\n"
                 + "Open Dice Roll, tap START on the panel (top-left), then start the game. The moment the dice "
                 + "land it counts the pips and types the total. If an answer doesn't turn green it deletes it "
