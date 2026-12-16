@@ -15,8 +15,7 @@ import java.util.Locale;
  */
 final class RopeBrain {
     static final long MS = 1_000_000L;
-    static final float LEAD = 0.29f;          // liftoff this long before the rope passes (apex ~0.23 s in; 0.29 still ~86 px up
-                                              // and leaves more room to land and jump again when the rope is fast)
+    static final float LEAD = 0.26f;          // tap->bottom: liftoff this long before the rope passes (apex ~0.23 s after liftoff)
 
     byte[] px; int rs, ps, w, h;
 
@@ -141,8 +140,6 @@ final class RopeBrain {
     long landT = 0;              // landing seen after jumpT
     float air = 0.48f;           // learned: liftoff -> landing (as seen)
     final float[] airHist = new float[9]; int airN = 0;
-    boolean retried = false;     // re-tapped for this pass already
-    private boolean changedRetap = false;
     float midU = Float.parseFloat(System.getProperty("rope.midu", "0.455"));   // learned: where in the far half it passes mid-height
     private final float[] midHist = new float[9]; private int midN = 0;
     private long tMid = 0;
@@ -171,14 +168,7 @@ final class RopeBrain {
             landT = tNs;
             float a = (landT - jumpT) / 1e9f;
             if (a > 0.3f && a < 0.8f) { airHist[airN % airHist.length] = a; airN++; air = median(airHist, Math.min(airN, airHist.length)); }
-        }
-        // our tap didn't make it jump (came a hair before it landed, or got lost): tap again if there is still time
-        if (firedAt > 0 && jumpT < firedAt && !retried && predBot > 0 && fireAt == 0 && tNs > firedAt + (long) ((lat + 0.035f) * 1e9)
-                && cubeSeen && !airborne(3) && predBot - tNs > (long) ((lat + 0.04f) * 1e9)) {
-            retried = true;
-            fireAt = tNs;
-            changedRetap = true;
-            log(ms + " no jump after the tap: tapping again");
+            log(String.format(Locale.US, "%d landed, air %.0fms", ms, a * 1000));
         }
         if (firedAt > 0 && jumpT < firedAt && groundAfterTap && airborne(3) && tNs > firedAt) {
             groundAfterTap = false;
@@ -212,11 +202,9 @@ final class RopeBrain {
                             float u = (float) ((tMid - tBot) / (double) (te - tBot));
                             if (u > 0.3f && u < 0.7f) { midHist[midN % midHist.length] = u; midN++; midU = median(midHist, Math.min(midN, midHist.length)); }
                         }
-                        if (firedAt < tBot) {                       // no tap sent yet for this pass: aim it precisely
-                            predBot = te + (long) (k * d * 1e9);
-                            schedule(tNs, "top");
-                            changed = true;
-                        } else predBot = te + (long) (k * d * 1e9);
+                        predBot = te + (long) (k * d * 1e9);
+                        schedule(tNs, "top");
+                        changed = true;
                     }
                 }
                 tTop = te; lastEvent = tNs;
@@ -224,47 +212,34 @@ final class RopeBrain {
                         predBot > 0 ? (predBot - tNs) / 1e6 : -1, fireAt > 0 ? (fireAt - tNs) / 1e6 : -1));
             }
         }
-        // far half: the rope rising behind the cube passes mid-height at ~43% of the half-turn (measured), which
-        // tells how long this half (and the next) will take long before it reaches the top. Lets a fast rope be
-        // jumped earlier than the top flip would allow; the top flip then refines it if the tap is still waiting.
+        // far half: when the rope rising behind the cube passes mid-height (logged only, for the debug file)
         if (st == -1 && prevState == -1 && tBot > 0 && !midSeen && lastY >= midY && ropeY < midY && ropeY > 0) {
             midSeen = true;
             long tm = prevT + (long) ((tNs - prevT) * (double) ((lastY - midY) / Math.max(0.5f, lastY - ropeY)));
             tMid = tm;
             float dFar = (tm - tBot) / 1e9f / midU;
-            if (dFar > 0.12f && dFar < 3f && firedAt < tBot && fireAt == 0) {
-                predBot = tBot + (long) ((dFar + k * dFar) * 1e9);
-                schedule(tNs, "mid");
-                changed = true;
-                log(String.format(Locale.US, "%d MID far half ~%.3fs -> bottom in %.0fms, tap in %.0fms", ms, dFar,
-                        (predBot - tNs) / 1e6, fireAt > 0 ? (fireAt - tNs) / 1e6 : -1));
-            }
+            log(String.format(Locale.US, "%d mid-height in the far half: ~%.3fs half", ms, dFar));
         }
         if (st != 0) { prevState = st; prevT = tNs; lastY = ropeY; }
-        if (changedRetap) { changedRetap = false; changed = true; }
         return changed;
     }
 
     private void schedule(long now, String why) {
-        long ideal = predBot - (long) ((LEAD + lat - trim) * 1e9);
-        long at = ideal;
-        // it can only jump again once it has landed: the earliest tap reaches the game just after the landing
-        long earliest = jumpT > 0 ? jumpT + (long) ((air - lat + 0.025f) * 1e9) : 0;
-        if (at < earliest) at = earliest;
-        if (at < now) at = now;
-        long left = predBot - at - (long) (lat * 1e9);              // liftoff -> rope at the bottom
-        if (left < 90 * MS) {
-            // can't get high enough after landing. Jump at the right time anyway: if the game allows a jump in the
-            // air it clears, and if not it's lost either way
-            at = Math.max(now, ideal);
-            log(now / MS + " rope too fast to land and jump again in time (" + why + "), trying a jump from the air");
-        }
+        long at = predBot - (long) ((LEAD + lat - trim) * 1e9);
+        // never while still in the air from the last jump: the earliest is ~0.5 s after the last liftoff
+        if (jumpT > 0 && at < jumpT + 490 * MS) at = jumpT + 490 * MS;
+        if (at < now) at = now;                                   // fast rope: jump right away
+        long left = predBot - at;
+        // a jump that starts after the rope has passed is no use (and if it is still in the air from the last jump,
+        // that one covers this pass): leave it for the next pass
+        if (left < (long) ((lat + 0.04f) * 1e9)) { log(now / MS + " can't make this pass (" + why + ")"); return; }
+        // late but still worth it: even 40-90 ms up is often enough (12.9 gave up on these, a sure loss)
+        if (left < (long) ((lat + 0.09f) * 1e9)) log(now / MS + " late jump for this pass (" + why + ")");
         fireAt = at;
-        retried = false;
     }
 
     void reset() {
-        tTop = tBot = lastEvent = prevT = 0; prevState = 0; groundAfterTap = false; landT = 0; retried = false; dBack = dFront = 0; predBot = 0; fireAt = 0; firedAt = 0; jumpT = 0;
+        tTop = tBot = lastEvent = prevT = 0; prevState = 0; groundAfterTap = false; landT = 0; dBack = dFront = 0; predBot = 0; fireAt = 0; firedAt = 0; jumpT = 0;
         jumps = 0; misses = 0; dead = false; lastErr = 0;
     }
 

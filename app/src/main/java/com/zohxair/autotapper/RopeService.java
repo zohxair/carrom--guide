@@ -39,7 +39,7 @@ import java.util.concurrent.locks.LockSupport;
  */
 public class RopeService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "13.1";
+    private static final String VERSION = "13.2";
 
     private WindowManager wm;
     private float density;
