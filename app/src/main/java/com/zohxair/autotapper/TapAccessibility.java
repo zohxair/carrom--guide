@@ -27,6 +27,45 @@ public class TapAccessibility extends AccessibilityService {
         return instance.dispatchGesture(g, null, null);
     }
 
+    // ---------- press and hold (for "hold to ..." games) ----------
+    private static GestureDescription.StrokeDescription held;
+    private static float heldX, heldY;
+    private static int holdGen = 0;
+
+    static synchronized boolean isHeld() { return held != null; }
+
+    /** Puts a finger down and keeps it there until {@link #release()} (a stroke that "will continue"). */
+    static synchronized boolean press(float x, float y) {
+        if (instance == null) return false;
+        if (held != null) return true;
+        Path p = new Path();
+        p.moveTo(x, y);
+        final GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(p, 0, 8, true);
+        final int gen = ++holdGen;
+        held = s; heldX = x; heldY = y;
+        boolean ok = instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(),
+                new GestureResultCallback() {
+                    @Override public void onCancelled(GestureDescription g) {
+                        synchronized (TapAccessibility.class) { if (holdGen == gen && held == s) held = null; }
+                    }
+                }, null);
+        if (!ok) held = null;
+        return ok;
+    }
+
+    /** Lifts the finger put down by {@link #press}. */
+    static synchronized boolean release() {
+        if (instance == null || held == null) { held = null; return false; }
+        Path p = new Path();
+        p.moveTo(heldX, heldY);
+        GestureDescription.StrokeDescription s;
+        try { s = held.continueStroke(p, 0, 1, false); }
+        catch (Throwable t) { held = null; return false; }
+        held = null;
+        holdGen++;
+        return instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), null, null);
+    }
+
     /** Several quick taps in one gesture, one after another (gapMs apart), so none cancels another. */
     static boolean tapSeq(float[] xs, float[] ys, int n, long pressMs, long gapMs) {
         if (instance == null || n <= 0) return false;

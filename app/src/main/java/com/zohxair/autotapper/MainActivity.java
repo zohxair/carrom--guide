@@ -37,6 +37,18 @@ public class MainActivity extends Activity {
         piano.setOnClickListener(v -> { mode = PianoService.class; begin(); });
         root.addView(piano);
 
+        Button swing = new Button(this);
+        swing.setText("Start Tongue Swing Bot");
+        swing.setTextSize(18);
+        swing.setOnClickListener(v -> { mode = SwingService.class; begin(); });
+        root.addView(swing);
+
+        Button slide = new Button(this);
+        slide.setText("Start Hill Slide Bot");
+        slide.setTextSize(18);
+        slide.setOnClickListener(v -> { mode = SlideService.class; begin(); });
+        root.addView(slide);
+
         Button rope = new Button(this);
         rope.setText("Start Rope Jump Bot");
         rope.setTextSize(18);
@@ -100,6 +112,13 @@ public class MainActivity extends Activity {
                 + "Color Reflex Bot\n"
                 + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
                 + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
+                + "Tongue Swing Bot\n"
+                + "Open Tongue Swing, tap START on the panel (top-left). It starts the game for you, then holds and "
+                + "lets go by itself, planning a second ahead to stay clear of every barrier. A debug zip is saved in "
+                + "Downloads when a game ends.\n\n"
+                + "Hill Slide Bot\n"
+                + "Open the hills game (\"Get as far as possible\"), tap START on the panel (top-right). It holds on "
+                + "downhills and lets go on uphills so the ball keeps speeding up. A debug zip is saved when it ends.\n\n"
                 + "Rope Jump Bot\n"
                 + "Open Rope Jump, tap START on the panel (bottom-left). It taps the start screen for you, then "
                 + "watches the rope: it turns bright when it comes over the top towards you, and from how long "

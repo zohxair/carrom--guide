@@ -31,6 +31,10 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".RopeService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".SwingService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <service android:name=".SlideService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".TapAccessibility" android:exported="true"
             android:label="Auto Tapper"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
