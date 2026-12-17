@@ -53,6 +53,19 @@ public class TapAccessibility extends AccessibilityService {
         return ok;
     }
 
+    /** Slides the held finger to (x,y) over ms milliseconds, keeping it down. */
+    static synchronized boolean moveTo(float x, float y, long ms) {
+        if (instance == null || held == null) return false;
+        Path p = new Path();
+        p.moveTo(heldX, heldY);
+        p.lineTo(x, y);
+        GestureDescription.StrokeDescription s;
+        try { s = held.continueStroke(p, 0, Math.max(1, ms), true); }
+        catch (Throwable t) { return false; }
+        held = s; heldX = x; heldY = y;
+        return instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), null, null);
+    }
+
     /** Lifts the finger put down by {@link #press}. */
     static synchronized boolean release() {
         if (instance == null || held == null) { held = null; return false; }

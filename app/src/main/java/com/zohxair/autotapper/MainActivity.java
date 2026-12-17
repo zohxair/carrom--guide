@@ -37,6 +37,12 @@ public class MainActivity extends Activity {
         piano.setOnClickListener(v -> { mode = PianoService.class; begin(); });
         root.addView(piano);
 
+        Button brick = new Button(this);
+        brick.setText("Start Brick Bot");
+        brick.setTextSize(18);
+        brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
+        root.addView(brick);
+
         Button car = new Button(this);
         car.setText("Start Lane Racer Bot");
         car.setTextSize(18);
@@ -118,6 +124,12 @@ public class MainActivity extends Activity {
                 + "Color Reflex Bot\n"
                 + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
                 + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
+                + "Brick Bot\n"
+                + "Open Brick, tap START on the panel (top-left). Each turn it waits for the board to stop, reads "
+                + "every block's number, simulates the shot at ~170 angles and picks the one that breaks the most "
+                + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
+                + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
+                + "Saves Download/brick_debug_….zip when a game ends.\n\n"
                 + "Lane Racer Bot\n"
                 + "Open the lanes game, tap START on the panel (top-left), then tap the game once to start driving. "
                 + "It finds the lanes from the yellow dashes, sees every car coming and taps left/right to move to "
