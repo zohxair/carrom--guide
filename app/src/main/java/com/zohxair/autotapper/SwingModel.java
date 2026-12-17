@@ -106,6 +106,7 @@ public class SwingModel {
     float midY;
     float visX = 540f;           // right edge of what the screen shows
     float hz = 1f;
+    boolean coarse = false;      // slow phone: fewer timings far ahead
 
     private final S tmp = new S(), a = new S(), b = new S(), c = new S();
 
@@ -121,7 +122,7 @@ public class SwingModel {
         bestCost = Float.MAX_VALUE; bestFirst = 99; plansTried = 0; bestMinClear = 0;
         boolean pressAfterPending = pendingAt >= 0 ? !curPress : curPress;
         // option: no switch at all, and switches with first decision at FIRST[i]
-        for (int i = -1; i < FIRST.length; i++) {
+        for (int i = -1; i < FIRST.length; i += (coarse && i >= 2) ? 2 : 1) {
             float t1 = i < 0 ? 99f : decideDelay + FIRST[i];
             if (pendingAt >= 0 && t1 < pendingAt + 0.02f && i >= 0) t1 = Math.max(t1, pendingAt + 0.02f);
             if (i >= 0 && t1 > hz) break;

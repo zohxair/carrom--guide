@@ -56,7 +56,7 @@ public class SwingBrain {
         if (dashY >= h - 2 || floorY - ceilY < h * 0.3f) { why = "odd layout"; return false; }
         u = w / 540f;
         m.u = u; m.ceilY = ceilY + 2 * u; m.floorY = floorY; m.rc = 28 * u;
-        m.g = g; m.rho = rho; m.dh = dh;
+        m.g = g * u; m.rho = rho * u; m.dh = dh * u;
         calibrated = true;
         return true;
     }
@@ -196,7 +196,10 @@ public class SwingBrain {
     // ---------- learned parameters ----------
     float g = 1250f, rho = 155f, dh = 153f;   // (for a 540-wide capture; scaled by u in calibrate)
     float lat = 0.050f;                       // command -> game reacts (frame-time terms)
-    private final float[] dhH = new float[9], latH = new float[9]; private int dhN, latN;
+    private final float[] dhH = new float[9], latH = new float[9], gH = new float[9], rhoH = new float[9]; private int dhN, latN, gN, rhoN;
+    private final float[] hR = new float[96];
+    private long gDoneFor = -1, rhoDoneFor = -1;
+    float planAvg = 3f;
 
     // ---------- state estimate ----------
     static final int HN = 96;
@@ -269,9 +272,11 @@ public class SwingBrain {
         if (waitGone && !tongueSeen) waitGone = false;
         // history + velocity
         hT[hPos] = ft; hX[hPos] = cx + scrollPos; hY[hPos] = cy; hMode[hPos] = gameMode;
+        hR[hPos] = (gameMode == SwingModel.HOOK && hookSeen) ? (float) Math.hypot(cx - hookX, cy - m.ceilY) : Float.NaN;
         hPos = (hPos + 1) % HN; hCnt = Math.min(hCnt + 1, HN);
         vx = fitSlope(true, 0.45f, false);
         if (Float.isNaN(vx) || vx < 100 * u) vx = Math.max(vx > 0 ? vx : 0, 350 * u);
+        learn(ft, t0);
         float vyFree = fitSlope(false, 0.08f, true);
         float vyAny = fitSlope(false, 0.035f, false);          // any mode (speed carries over a release)
         scrollRate = vx;
@@ -303,15 +308,17 @@ public class SwingBrain {
             log(String.format(Locale.US, "%d held but no tongue: letting go", (ft - t0) / MS));
             return -1;
         }
-        float decide = (nowNs - ft) / 1e9f + lat;
+        float decide = (nowNs - ft) / 1e9f + lat + planAvg / 1000f;   // + the planning itself
         long since = nowNs - sentAt;
         if (sentAt > 0 && since < (long) ((lat + 0.02f) * 1e9)) {
             pending = Math.max(0f, (sentAt - ft) / 1e9f + lat);
             gamePress = !pressCmd;
         }
+        m.coarse = planAvg > 6f;
         long p0 = System.nanoTime();
         boolean sw = m.plan(st, gamePress, pending, decide);
         planMs = (System.nanoTime() - p0) / 1e6f; plans++;
+        planAvg += (Math.min(planMs, 40f) - planAvg) * 0.1f;
         lastClear = m.bestMinClear / u;
         if (pending >= 0) return 0;                       // wait for the last command to land
         if (!sw) {
@@ -344,6 +351,73 @@ public class SwingBrain {
         }
         float gm = (top + bot) / 2;
         return Math.max(lo, Math.min(hi, gm));
+    }
+
+    /**
+     * Tunes the physics to this phone/game from what it sees: gravity from each free fall (a parabola fit), the
+     * reel-in speed from each swing (how fast the tongue gets shorter).
+     */
+    private void learn(long ft, long t0) {
+        int last = (hPos - 1 + HN) % HN;
+        // a free fall that has lasted 0.2 s and is still going: fit y = a + b t + g/2 t^2 once per fall
+        if (gameMode == SwingModel.FREE && modeSince != gDoneFor && ft - modeSince > 200 * MS) {
+            int n = 0; double[] T = new double[HN], Y = new double[HN];
+            for (int i = 1; i <= hCnt; i++) {
+                int k = (hPos - i + HN) % HN;
+                if (hT[k] < modeSince + 30 * MS) break;
+                if (hMode[k] != SwingModel.FREE) break;
+                T[n] = (hT[k] - ft) / 1e9; Y[n] = hY[k]; n++;
+            }
+            if (n >= 10) {
+                double gg = quadCoef(T, Y, n) * 2 / u;
+                if (gg > 700 && gg < 2200) {
+                    gH[gN % 9] = (float) gg; gN++; g = SwingModel.median(gH, Math.min(gN, 9));
+                    if (gN >= 3) m.g = g * u;
+                    log(String.format(Locale.US, "%d fall: gravity %.0f (using %.0f)", (ft - t0) / MS, gg, m.g / u));
+                }
+            }
+            gDoneFor = modeSince;
+        }
+        // a swing on a hook we can see, 0.15 s in: tongue length vs time
+        if (gameMode == SwingModel.HOOK && modeSince != rhoDoneFor && ft - modeSince > 150 * MS && !Float.isNaN(hR[last])) {
+            int n = 0; double sx = 0, sy = 0, sxx = 0, sxy = 0;
+            for (int i = 1; i <= hCnt; i++) {
+                int k = (hPos - i + HN) % HN;
+                if (hT[k] < modeSince + 40 * MS) break;
+                if (Float.isNaN(hR[k])) continue;
+                double t = (hT[k] - ft) / 1e9;
+                n++; sx += t; sy += hR[k]; sxx += t * t; sxy += t * hR[k];
+            }
+            double d = n * sxx - sx * sx;
+            if (n >= 8 && Math.abs(d) > 1e-12) {
+                double rr = -(n * sxy - sx * sy) / d / u;
+                if (rr > 50 && rr < 400) {
+                    rhoH[rhoN % 9] = (float) rr; rhoN++; rho = SwingModel.median(rhoH, Math.min(rhoN, 9));
+                    if (rhoN >= 3) m.rho = rho * u;
+                    log(String.format(Locale.US, "%d swing: reel-in %.0f px/s (using %.0f)", (ft - t0) / MS, rr, m.rho / u));
+                }
+            }
+            rhoDoneFor = modeSince;
+        }
+    }
+
+    /** Least-squares quadratic coefficient of y over t. */
+    private static double quadCoef(double[] t, double[] y, int n) {
+        double s0 = n, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+        for (int i = 0; i < n; i++) {
+            double a = t[i], a2 = a * a;
+            s1 += a; s2 += a2; s3 += a2 * a; s4 += a2 * a2; y0 += y[i]; y1 += a * y[i]; y2 += a2 * y[i];
+        }
+        // solve [[s4 s3 s2][s3 s2 s1][s2 s1 s0]] [c b a] = [y2 y1 y0]
+        double[][] M = {{s4, s3, s2, y2}, {s3, s2, s1, y1}, {s2, s1, s0, y0}};
+        for (int c = 0; c < 3; c++) {
+            int p = c;
+            for (int r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+            double[] tmp = M[c]; M[c] = M[p]; M[p] = tmp;
+            if (Math.abs(M[c][c]) < 1e-15) return 0;
+            for (int r = 0; r < 3; r++) if (r != c) { double f = M[r][c] / M[c][c]; for (int k = c; k < 4; k++) M[r][k] -= f * M[c][k]; }
+        }
+        return M[0][3] / M[0][0];
     }
 
     /** Slope of x (world) or y over the last `span` seconds; sameMode = only frames since the last mode change. */

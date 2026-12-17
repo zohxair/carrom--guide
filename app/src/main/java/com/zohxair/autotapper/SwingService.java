@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 public class SwingService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "14.0";
+    private static final String VERSION = "14.1";
 
     private WindowManager wm;
     private float density;
@@ -78,6 +78,8 @@ public class SwingService extends Service {
         prefs = getSharedPreferences("swing", MODE_PRIVATE);
         brain.lat = prefs.getFloat("lat", 0.050f);
         brain.dh = prefs.getFloat("dh", 153f);
+        brain.g = prefs.getFloat("g", 1250f);
+        brain.rho = prefs.getFloat("rho", 155f);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
@@ -183,7 +185,7 @@ public class SwingService extends Service {
         final long j = Math.max(0, (long) (brain.distance / (60f * brain.u)) - startDist);
         brain.log(ms + " GAME OVER ≈" + j);
         saveRecording("game over · ≈" + j);
-        prefs.edit().putFloat("lat", brain.lat).putFloat("dh", brain.dh).apply();
+        prefs.edit().putFloat("lat", brain.lat).putFloat("dh", brain.dh).putFloat("g", brain.g).putFloat("rho", brain.rho).apply();
         brain.reset(); cubeGone = 0; startDist = 0;
         main.post(() -> status.setText("Game over · ≈" + j + " (debug zip saved)"));
         lastUi = SystemClock.uptimeMillis() + 3000;          // keep that message up for a few seconds
@@ -222,8 +224,8 @@ public class SwingService extends Service {
         String blog;
         try { blog = brain.log.toString(); } catch (Throwable e) { blog = "(log busy)"; }
         final String lg = "reason: " + why + "\n"
-                + String.format(Locale.US, "v%s screen %dx%d capture %dx%d lat %.0fms hook ahead %.0f\n", VERSION,
-                realW, realH, capW, capH, brain.lat * 1000, brain.dh) + blog;
+                + String.format(Locale.US, "v%s screen %dx%d capture %dx%d lat %.0fms hook ahead %.0f gravity %.0f reel %.0f plan avg %.1fms\n", VERSION,
+                realW, realH, capW, capH, brain.lat * 1000, brain.dh, brain.g, brain.rho, brain.planAvg) + blog;
         final long t0 = recStart;
         new Thread(() -> {
             try {
