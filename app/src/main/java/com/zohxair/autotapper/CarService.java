@@ -37,7 +37,7 @@ import java.util.Locale;
  */
 public class CarService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "14.2";
+    private static final String VERSION = "14.4";
 
     private WindowManager wm;
     private float density;
@@ -141,7 +141,7 @@ public class CarService extends Service {
                 if (ft - cubeGone > 1_200_000_000L && brain.frames > 120) gameOver(ms);
             } else {
                 cubeGone = 0;
-                post(String.format(Locale.US, "lane %d · clear in %s %s %s", brain.meLane, t(brain.ttc[0]), t(brain.ttc[1]), t(brain.ttc[2])));
+                post(String.format(Locale.US, "lane %d · clear in %s %s %s · lane change %.0fms", brain.meLane, t(brain.ttc[0]), t(brain.ttc[1]), t(brain.ttc[2]), brain.moveTime * 1000));
             }
             if ((frameNo++ & 1) == 0) record(ft);
         } finally {

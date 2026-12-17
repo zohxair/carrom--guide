@@ -22,7 +22,7 @@ public class CarBrain {
         int r = R(c), g = G(c), b = B(c);
         return r > 38 && r < 85 && g > 26 && g < 64 && b > 26 && b < 66 && r >= g && Math.abs(g - b) < 14;
     }
-    static boolean dash(int c) { int r = R(c), g = G(c), b = B(c); return r > 200 && g > 190 && b > 110 && b < 185 && r - b > 50; }
+    static boolean dash(int c) { int r = R(c), g = G(c), b = B(c); return r > 200 && g > 190 && b > 110 && b < r * 0.72f && g > r * 0.85f; }
     static boolean green(int c) { int r = R(c), g = G(c), b = B(c); return g > 140 && g > r + 60 && b > 90 && g > b + 15; }
 
     // ---------- road ----------
@@ -32,7 +32,7 @@ public class CarBrain {
     float wa, wb, y0;                   // width(y) = wa + wb*(y - yTop); width 0 at y0
 
     void road() {
-        if (left == null || left.length != h) { left = new float[h]; right = new float[h]; }
+        if (left == null || left.length != h) { left = new float[h]; right = new float[h]; L1 = new float[h]; L2 = new float[h]; rowL = new int[h + 2]; rowR = new int[h + 2]; }
         // horizon: first row from 0.45h with a run of asphalt
         yTop = -1;
         for (int y = (int) (h * 0.45f); y < h * 0.85f; y += 2) {
@@ -64,20 +64,29 @@ public class CarBrain {
                 while (x < w && dash(rgb(x, y))) x++;
                 int wd = x - x0;
                 if (wd < 2 || wd > 40 * w / 540) continue;
+                // a lane dash sits on bare road: asphalt just left and right of it (a car's beige parts don't)
+                int xl = x0 - 4, xr = x + 3;
+                if (xl < 0 || xr >= w || !asphalt(rgb(xl, y)) || !asphalt(rgb(xr, y))) continue;
                 ptY[nPts] = y; ptX[nPts] = (x0 + x - 1) / 2f; ptMid[nPts] = mid; nPts++;
             }
         }
-        // assign to the left/right line: by the last fit if we have one, else by the middle of the road. If the
-        // fit from the last lines fails or looks wrong, start fresh from the middle split.
-        boolean havePrev = lineOk[0] && lineOk[1] && prevTop >= 0 && Math.abs(prevTop - yTop) < 6;
-        boolean good = havePrev && fitLines(true);
-        if (!good) { lineOk[0] = lineOk[1] = false; good = fitLines(false); }
-        if (!good) { lineOk[0] = lineOk[1] = false; return; }
+        // the two dashed lines have their dashes side by side, so most dash rows show both: each such pair gives
+        // the middle of the road and the lane width at that row
+        if (!pairs()) return;
         prevTop = yTop;
-        if (!lineOk[0] || !lineOk[1]) return;
         for (int y = yTop; y <= yBot; y++) {
-            float t = y - yTop;
-            float b1 = lineAt(0, t), b2 = lineAt(1, t);
+            float lw = L2[y] - L1[y];
+            int x = Math.round(L1[y] - 0.18f * lw);
+            while (x > 1 && !(edgePx(x, y) && edgePx(x - 1, y) && edgePx(x - 2, y))) x--;
+            int xr = Math.round(L2[y] + 0.18f * lw);
+            while (xr < w - 2 && !(edgePx(xr, y) && edgePx(xr + 1, y) && edgePx(xr + 2, y))) xr++;
+            // no kerb found (at the very horizon): keep to the lanes
+            if (x <= 1 || L1[y] - x > 1.6f * lw) x = Math.round(L1[y] - 1.25f * lw);
+            if (xr >= w - 2 || xr - L2[y] > 1.6f * lw) xr = Math.round(L2[y] + 1.25f * lw);
+            rowL[y] = x; rowR[y] = xr;
+        }
+        for (int y = yTop; y <= yBot; y++) {
+            float b1 = L1[y], b2 = L2[y];
             float lw = b2 - b1;
             left[y] = b1 - lw; right[y] = b2 + lw;
         }
@@ -127,6 +136,125 @@ public class CarBrain {
         return true;
     }
 
+    float[] L1, L2; int[] rowL, rowR;
+
+    /**
+     * Follows the two dashed lines from the bottom of the screen up to the horizon, dash by dash, so a bend in the
+     * distance is followed exactly (the smooth fit is only a guide for which dash belongs to which line).
+     */
+    private final float[] sY = new float[600], sM = new float[600], sG = new float[600];
+    private boolean prevOk = false;
+    private float[] prevMid;
+
+    private boolean pairs() {
+        if (prevMid == null || prevMid.length != h) prevMid = new float[h];
+        int n = 0;
+        int i = 0;
+        while (i < nPts) {
+            int j = i;
+            while (j < nPts && ptY[j] == ptY[i]) j++;
+            int y = Math.round(ptY[i]);
+            if (j - i >= 2) {
+                float want = prevOk ? prevMid[y] : ptMid[i];
+                float bestS = Float.MAX_VALUE, bm = 0, bg = 0;
+                for (int a = i; a < j; a++)
+                    for (int b = a + 1; b < j; b++) {
+                        float x1 = Math.min(ptX[a], ptX[b]), x2 = Math.max(ptX[a], ptX[b]);
+                        float g = x2 - x1, m = (x1 + x2) / 2;
+                        if (g < w * 0.05f || g > w * 0.6f) continue;
+                        float sc = Math.abs(m - want) + (prevOk ? Math.abs(g - (L2[y] - L1[y])) : 0);
+                        if (sc < bestS) { bestS = sc; bm = m; bg = g; }
+                    }
+                if (bestS < Float.MAX_VALUE && n < sY.length) { sY[n] = y; sM[n] = bm; sG[n] = bg; n++; }
+            }
+            i = j;
+        }
+        if (DEBUG) for (int q = 0; q < n; q++) System.out.printf("pair y %.0f mid %.0f gap %.0f%n", sY[q], sM[q], sG[q]);
+        if (n < 6 || sY[n - 1] - sY[0] < 50) { prevOk = false; return false; }
+        // lane gap: straight line in y (perspective), fitted with outliers thrown out twice
+        double ga = 0, gb = 0;
+        boolean[] use = new boolean[n];
+        java.util.Arrays.fill(use, 0, n, true);
+        for (int it = 0; it < 3; it++) {
+            double sx = 0, sy = 0, sxx = 0, sxy = 0; int c = 0;
+            for (int k = 0; k < n; k++) if (use[k]) { c++; sx += sY[k]; sy += sG[k]; sxx += sY[k] * sY[k]; sxy += sY[k] * sG[k]; }
+            double d = c * sxx - sx * sx;
+            if (c < 4 || Math.abs(d) < 1e-9) { prevOk = false; return false; }
+            gb = (c * sxy - sx * sy) / d; ga = (sy - gb * sx) / c;
+            for (int k = 0; k < n; k++) use[k] = Math.abs(sG[k] - (ga + gb * sY[k])) < 0.15 * (ga + gb * sY[k]) + 2;
+        }
+        if (gb <= 0.05) { prevOk = false; return false; }
+        // keep only pairs that fit the gap and agree with their neighbours; the middle line goes through them
+        // (linear in between, straight on past the ends)
+        int m = 0;
+        for (int k = 0; k < n; k++) if (use[k]) { sY[m] = sY[k]; sM[m] = sM[k]; m++; }
+        {
+            float[] keepY = new float[m], keepM = new float[m]; int q = 0;
+            float[] tmp = new float[m];
+            for (int a = 0; a < m; a++) {
+                int c = 0;
+                for (int b = 0; b < m; b++) if (Math.abs(sY[b] - sY[a]) < 45) tmp[c++] = sM[b];
+                java.util.Arrays.sort(tmp, 0, c);
+                float med = tmp[c / 2], g = (float) (ga + gb * sY[a]);
+                if (Math.abs(sM[a] - med) < 0.18f * g + 2) { keepY[q] = sY[a]; keepM[q] = sM[a]; q++; }
+            }
+            System.arraycopy(keepY, 0, sY, 0, q); System.arraycopy(keepM, 0, sM, 0, q); m = q;
+        }
+        if (m < 4) { prevOk = false; return false; }
+        int k = 0;
+        for (int y = yTop; y <= yBot; y++) {
+            while (k < m - 1 && sY[k + 1] < y) k++;
+            float mid;
+            if (y <= sY[0]) {
+                int q = Math.min(m - 1, 3);
+                float sl = (sM[q] - sM[0]) / Math.max(1f, sY[q] - sY[0]);
+                mid = sM[0] + sl * (y - sY[0]);
+            } else if (y >= sY[m - 1]) {
+                int q = Math.max(0, m - 4);
+                float sl = (sM[m - 1] - sM[q]) / Math.max(1f, sY[m - 1] - sY[q]);
+                mid = sM[m - 1] + sl * (y - sY[m - 1]);
+            } else {
+                float f = (y - sY[k]) / Math.max(1f, sY[k + 1] - sY[k]);
+                mid = sM[k] + (sM[k + 1] - sM[k]) * f;
+            }
+            float g = (float) (ga + gb * y);
+            if (g < 4) g = 4;
+            L1[y] = mid - g / 2; L2[y] = mid + g / 2; prevMid[y] = mid;
+        }
+        y0 = (float) (-ga / gb);
+        prevOk = true;
+        lineOk[0] = lineOk[1] = true;
+        return true;
+    }
+
+    private void track() {
+        // lane width from the smooth fit (it shrinks evenly towards the horizon); the middle of the road is
+        // followed dash by dash from the bottom up, so bends are tracked
+        float m = (lineAt(0, yBot - yTop) + lineAt(1, yBot - yTop)) / 2f;
+        float sm = ((lineAt(0, yBot - yTop - 40) + lineAt(1, yBot - yTop - 40)) / 2f - m) / 40f;   // dx per row up
+        float lastY = yBot, lastM = m;
+        int k = nPts - 1;
+        for (int y = yBot; y >= yTop; y--) {
+            float t = y - yTop;
+            float lw = Math.max(4f, lineAt(1, t) - lineAt(0, t));
+            float mp = lastM + sm * (lastY - y);
+            float tol = Math.max(4f, 0.22f * lw);
+            while (k >= 0 && ptY[k] > y) k--;
+            float sum = 0; int n = 0;
+            for (int q = k; q >= 0 && ptY[q] == y; q--) {
+                float x = ptX[q];
+                if (Math.abs(x - (mp - lw / 2)) < tol) { sum += x + lw / 2; n++; }
+                else if (Math.abs(x - (mp + lw / 2)) < tol) { sum += x - lw / 2; n++; }
+            }
+            if (n > 0) {
+                float mo = sum / n;
+                if (lastY - y > 0) sm += (((mo - lastM) / (lastY - y)) - sm) * 0.3f;
+                lastM = mo; lastY = y; mp = mo;
+            }
+            L1[y] = mp - lw / 2; L2[y] = mp + lw / 2;
+        }
+    }
+
     float d0 = 150f;              // rows from the top of the road up to where the lane lines meet (learned)
     float lineAt(int k, float t) { return lineC[k][0] + lineC[k][1] * t + lineC[k][2] / (t + d0); }
     final boolean[] lineOk = new boolean[2];
@@ -167,67 +295,134 @@ public class CarBrain {
         return Math.max(0, Math.min(2, (int) Math.floor(f * 3)));
     }
 
+    /** Lane coordinate: 0..1 = middle lane, -1..0 left lane, 1..2 right lane. */
+    float laneF(float x, float y) {
+        int yi = Math.max(yTop, Math.min(yBot, Math.round(y)));
+        float b1 = L1[yi], b2 = L2[yi];
+        return (x - b1) / Math.max(1f, b2 - b1);
+    }
+
     // ---------- my car ----------
-    boolean meSeen; float meX, meTop, meBot; int meLane;
+    boolean meSeen; float meX, meTop, meBot; int meLane; float meF; int meL, meR;
 
     void me() {
-        long sx = 0; int n = 0; meTop = h; meBot = 0;
+        long sx = 0; int n = 0; meTop = h; meBot = 0; meL = w; meR = 0;
         for (int y = (int) (h * 0.62f); y < yBot; y += 2)
             for (int x = 0; x < w; x += 2)
-                if (green(rgb(x, y))) { sx += x; n++; if (y < meTop) meTop = y; if (y > meBot) meBot = y; }
+                if (green(rgb(x, y))) { sx += x; n++; if (y < meTop) meTop = y; if (y > meBot) meBot = y; if (x < meL) meL = x; if (x > meR) meR = x; }
         meSeen = n > 150;
         if (!meSeen) return;
         meX = (float) sx / n;
-        meLane = laneOf(meX, (meTop + meBot) / 2);
+        meF = laneF(meX, (meTop + meBot) / 2);
+        meLane = Math.max(0, Math.min(2, (int) Math.floor(meF + 1)));
     }
 
-    // ---------- traffic ----------
-    final float[] near = new float[3];      // bottom row of the nearest car ahead per lane (-1 = none)
-    final boolean[] beside = new boolean[3];
-    static boolean sand(int c) { int r = R(c), g = G(c), b = B(c); return r > 195 && g > 160 && g < 195 && b > 85 && b < 135; }
-    private boolean carPx(int c) { return !asphalt(c) && !dash(c) && !green(c) && !sand(c); }
+    // ---------- traffic: every other car as a blob, with the lanes it covers ----------
+    static boolean DEBUG = false;
+    static final int CS = 2;                        // grid step
+    int gw, gh; boolean[] mask; private int[] lab, queue;
+    int cars;
+    final float[] cTop = new float[40], cBot = new float[40], cF0 = new float[40], cF1 = new float[40];
+    final int[] cLanes = new int[40];               // bit mask of lanes covered
+
+    static boolean sand(int c) { int r = R(c), g = G(c), b = B(c); return r > 60 && g > r * 0.70f && g < r * 0.90f && b > r * 0.35f && b < r * 0.62f; }
+    /** Road edge: sand, or the white kerb next to sand. */
+    private boolean edgePx(int x, int y) {
+        int c = rgb(x, y);
+        if (sand(c)) return true;
+        if (whiteish(c)) {
+            int d = Math.max(4, w / 50);
+            for (int k = -d; k <= d; k += 2) { int xx = x + k; if (xx >= 0 && xx < w && sand(rgb(xx, y))) return true; }
+        }
+        return false;
+    }
+
+    /** The mountains and sky behind the horizon. */
+    static boolean purple(int c) { int r = R(c), g = G(c), b = B(c); return r > 100 && b > 95 && g < Math.min(r, b) - 25 && b > r * 0.6f; }
+
+    static boolean whiteish(int c) { return mn(c) > 195 && mx(c) - mn(c) < 40; }
+    static int mn(int c) { return Math.min(R(c), Math.min(G(c), B(c))); }
+    static int mx(int c) { return Math.max(R(c), Math.max(G(c), B(c))); }
+
+    private boolean carPx(int x, int y) {
+        int c = rgb(x, y);
+        if (asphalt(c) || dash(c) || green(c) || sand(c) || purple(c)) return false;
+        if (whiteish(c)) {                           // the white kerb runs along sand: not a car
+            int d = Math.max(4, w / 60);
+            for (int k = -d; k <= d; k += 2) { int xx = x + k; if (xx >= 0 && xx < w && sand(rgb(xx, y))) return false; }
+        }
+        return true;
+    }
+
+    /** Is there car at row y in lane L? Samples across the middle 60% of the lane. */
+    boolean laneHit(int L, int y) {
+        float b1 = L1[y], b2 = L2[y], lw = b2 - b1;
+        float c = b1 + lw * (L - 0.5f);
+        int k = 0;
+        for (int i = -2; i <= 2; i++) {
+            int x = Math.round(c + i * lw * 0.15f);
+            if (x < 0 || x >= w) continue;
+            if (x <= rowL[y] + 2 || x >= rowR[y] - 2) continue;
+            boolean mine = meSeen && x >= meL - lw * 0.15f && x <= meR + lw * 0.15f && y >= meTop - 6 && y <= meBot + h * 0.05f;
+            if (!mine && carPx(x, y)) k++;
+        }
+        return k >= 2;
+    }
 
     void traffic() {
+        cars = 0;
+        float pTop = meSeen ? meTop : yBot - 0.13f * h, pBot = meSeen ? meBot : yBot;
         for (int L = 0; L < 3; L++) {
-            near[L] = -1; beside[L] = false;
-            int yEnd = (int) (meSeen ? (L == meLane ? meTop - 3 : meBot) : yBot - 20);
-            for (int y = Math.min(yEnd, yBot); y > yTop + 3; y -= 2) {
-                float c = laneX(L, y), lw = (right[y] - left[y]) / 3f;
-                int k = 0, n = 0;
-                for (int i = -2; i <= 2; i++) {
-                    int x = Math.round(c + i * lw * 0.13f);
-                    if (x < 0 || x >= w) continue;
-                    n++; if (carPx(rgb(x, y))) k++;
-                }
-                if (n >= 3 && k * 2 > n) {
-                    // need 3 rows in a row to count (skip stray specks)
-                    int ok = 1;
-                    for (int dy = 2; dy <= 6 && y - dy > yTop; dy += 2) {
-                        int kk = 0;
-                        for (int i = -1; i <= 1; i++) { int x = Math.round(c + i * lw * 0.13f); if (x >= 0 && x < w && carPx(rgb(x, y - dy))) kk++; }
-                        if (kk >= 2) ok++;
+            near[L] = -1; beside[L] = false; occTop[L] = -1; occBot[L] = -1;
+            int run = 0;
+            // from just below us up to the horizon; the first (lowest) car found is the nearest
+            for (int y = Math.min(yBot, Math.round(pBot)); y > yTop; y -= 2) {
+                if (laneHit(L, y)) {
+                    run++;
+                    if (run >= 2) {
+                        int yb = y + 2;
+                        // its top: keep going while there is car
+                        int yt = y, gap = 0;
+                        while (yt > yTop && gap < 3) { yt -= 2; if (laneHit(L, yt)) gap = 0; else gap++; }
+                        yt += 2 * gap;
+                        if (yb > pTop - 4) {
+                            beside[L] = true; occTop[L] = yt; occBot[L] = yb;
+                            // look further up for the next car ahead
+                            y = yt; run = 0;
+                            continue;
+                        }
+                        near[L] = yb; break;
                     }
-                    if (ok >= 3) {
-                        near[L] = y;
-                        if (meSeen && y > meTop - 6 * (h / 1170f)) beside[L] = true;
-                        break;
-                    }
-                }
+                } else run = 0;
             }
         }
     }
+
+    final float[] occTop = new float[3], occBot = new float[3];
+    private final float[] holdY = {-1, -1, -1}; private final long[] holdT = new long[3];
+
+    /** A car seen far away in a lane stays "there" for ~70 ms even if a frame misses it (they flicker at the horizon). */
+    void persist(long ft) {
+        for (int L = 0; L < 3; L++) {
+            if (near[L] >= 0 || beside[L]) { holdY[L] = near[L]; holdT[L] = ft; continue; }
+            if (holdY[L] >= 0 && ft - holdT[L] < 70 * MS) near[L] = holdY[L];
+        }
+    }
+    final float[] near = new float[3];      // bottom row of the nearest car ahead per lane (-1 = none)
+    final boolean[] beside = new boolean[3];
 
     /** Depth-like distance: 1/(y - y0) grows towards the horizon. */
     float depth(float y) { return 1f / Math.max(1f, y - y0); }
 
     // ---------- decisions ----------
-    static final int TR = 64;
-    private final long[][] trT = new long[3][TR]; private final float[][] trD = new float[3][TR]; private final int[] trN = new int[3];
-    private long prevT = 0;
-    float rate = 0;                        // how fast depth gaps close (1/px per s), learned
+    float rate = 0;                        // how fast cars close in (depth units per s), learned
     final float[] ttc = new float[3];
-    long lastMove = 0; int targetLane = -1;
-    float moveTime = 0.22f;                // a lane change takes about this long
+    long lastMove = 0, pendT = 0; int targetLane = -1, movedDir = 0, pendBest = -1; boolean reversed = false;
+    float moveTime = 0.22f;                // a lane change takes about this long (learned)
+    private float fAtTap = Float.NaN;
+    float lat = 0.07f;                     // tap -> the car starts moving
+    private final float[] pTopB = new float[40], pBotB = new float[40]; private final int[] pLanes = new int[40];
+    private int pCars = 0; private long pT = 0;
     final StringBuilder log = new StringBuilder();
     private int logLines = 0;
     int frames = 0;
@@ -236,65 +431,105 @@ public class CarBrain {
         log.append(s).append('\n'); logLines++;
     }
 
-    void reset() { trN[0] = trN[1] = trN[2] = 0; lineOk[0] = lineOk[1] = false; prevTop = -1; prevT = 0; lastMove = 0; targetLane = -1; frames = 0; }
+    void reset() { lineOk[0] = lineOk[1] = false; prevTop = -1; lastMove = 0; targetLane = -1; frames = 0; pCars = 0; pT = 0; }
 
-    /** -1 = tap left, +1 = tap right, 0 = nothing. */
+    /** Learns the closing speed by matching each car with itself in the last frame. */
+    private final float[] prevNear = {-1, -1, -1};
+    private void learnRate(long ft) {
+        float dt = pT > 0 ? (ft - pT) / 1e9f : 0;
+        if (dt > 0.003f && dt < 0.06f) {
+            float[] smp = new float[3]; int n = 0;
+            for (int L = 0; L < 3; L++) {
+                if (near[L] < 0 || prevNear[L] < 0) continue;
+                float dy = near[L] - prevNear[L];
+                if (dy <= 0 || dy > 50 || near[L] > yBot - 40 || prevNear[L] < yTop + 12) continue;
+                float r = (depth(prevNear[L]) - depth(near[L])) / dt;
+                if (r > 0) smp[n++] = r;
+            }
+            if (n >= 1) {
+                java.util.Arrays.sort(smp, 0, n);
+                float r = smp[n / 2];
+                rate = rate <= 0 ? r : rate + (r - rate) * 0.08f;
+            }
+        }
+        for (int L = 0; L < 3; L++) prevNear[L] = near[L];
+        pT = ft;
+    }
+
+    /** -1 = tap left, +1 = tap right, 0 = nothing. lane = where the bot thinks the car is (or will be). */
     int onFrame(long ft, long t0) {
         road();
         if (!roadOk) return 0;
         me();
-        if (!meSeen) return 0;
         traffic();
+        persist(ft);
+        learnRate(ft);
         frames++;
-        float dMe = depth(meTop);
-        // closing speed: follow the nearest car in each lane while it gets closer, fit its depth over ~0.4 s
-        for (int L = 0; L < 3; L++) {
-            float d = near[L] < 0 ? Float.NaN : depth(near[L]) - dMe;
-            int n = trN[L];
-            boolean same = !Float.isNaN(d) && n > 0 && !beside[L] && d < trD[L][(n - 1) % TR] * 1.15f + 2e-4f;
-            if (!same) trN[L] = 0;
-            if (!Float.isNaN(d) && !beside[L]) {
-                int k = trN[L] % TR; trT[L][k] = ft; trD[L][k] = d; trN[L]++;
-                int m = Math.min(trN[L], TR);
-                long tl = ft, tf = ft;
-                double sx = 0, sy = 0, sxx = 0, sxy = 0; int c = 0;
-                for (int i = 0; i < m; i++) {
-                    int j = (trN[L] - 1 - i) % TR;
-                    if ((ft - trT[L][j]) > 450 * MS) break;
-                    double t = (trT[L][j] - ft) / 1e9; tf = trT[L][j];
-                    c++; sx += t; sy += trD[L][j]; sxx += t * t; sxy += t * trD[L][j];
+        if (!meSeen || rate <= 0) return 0;
+        // learn how long a lane change really takes (tap -> 90% across)
+        if (lastMove > 0 && !Float.isNaN(fAtTap)) {
+            if (Math.abs(meF - fAtTap) >= 0.9f) {
+                float d = (ft - lastMove) / 1e9f - lat;
+                if (d > 0.08f && d < 0.6f) moveTime += (d - moveTime) * 0.3f;
+                fAtTap = Float.NaN;
+            } else if (ft - lastMove > 800 * MS) fAtTap = Float.NaN;
+        }
+        int r = decide(ft, t0, meLane, meTop);
+        if (r != 0) fAtTap = meF;
+        return r;
+    }
+
+    int decide(long ft, long t0, int lane, float pTop) {
+        float dMe = depth(pTop);
+        for (int L = 0; L < 3; L++)
+            ttc[L] = beside[L] ? 0f : (near[L] < 0 ? 99f : (depth(near[L]) - dMe) / rate);
+        // still moving to the lane we asked for? Go back if that lane turned bad on the way
+        if (targetLane >= 0 && lane != targetLane && ft - lastMove < (long) ((moveTime + lat + 0.12f) * 1e9)) {
+            int from = targetLane - movedDir;
+            if (!reversed && (beside[targetLane] || ttc[targetLane] < 2 * moveTime + lat + 0.05f)) {
+                // the lane we're heading for turned bad: go back, or carry on one more lane, whichever is clear
+                int bestL = -1; float bv = ttc[targetLane] + 0.15f;
+                for (int L : new int[]{from, targetLane + movedDir}) {
+                    if (L < 0 || L > 2 || beside[L]) continue;
+                    if (ttc[L] > bv) { bv = ttc[L]; bestL = L; }
                 }
-                double dd = c * sxx - sx * sx;
-                if (c >= 12 && (tl - tf) > 250 * MS && dd > 1e-12) {
-                    float r = (float) (-(c * sxy - sx * sy) / dd);
-                    if (r > 0) rate = rate <= 0 ? r : rate + (r - rate) * 0.05f;
+                if (bestL >= 0) {
+                    reversed = true; int dir = bestL > targetLane ? 1 : -1; movedDir = dir; targetLane = bestL; lastMove = ft;
+                    log(String.format(java.util.Locale.US, "%d change of plan: %s to lane %d", (ft - t0) / MS, dir > 0 ? "RIGHT" : "LEFT", bestL));
+                    return dir;
                 }
             }
-            ttc[L] = Float.isNaN(d) ? 99f : (beside[L] ? 0f : d / Math.max(1e-6f, rate));
+            return 0;
         }
-        prevT = ft;
-        if (rate <= 0) return 0;
-        // still moving to the lane we asked for?
-        if (targetLane >= 0 && meLane != targetLane && ft - lastMove < (long) ((moveTime + 0.25f) * 1e9)) return 0;
-        targetLane = -1;
-        int c = meLane;
-        float need = moveTime + 0.35f;                  // time we want in hand
-        if (ttc[c] > need + 0.5f) return 0;            // fine where we are
-        // best reachable lane: a neighbour, or the far lane through the middle
-        int best = c; float bestT = ttc[c];
+        targetLane = -1; reversed = false;
+        int c = lane;
+        // value of a lane = how long it stays clear; reaching it takes (lat + moveTime) per lane, and every lane on
+        // the way must stay clear while we cross it
+        int best = c; float bestV = ttc[c];
         for (int L = 0; L < 3; L++) {
             if (L == c) continue;
-            boolean pass = true;
-            for (int k = Math.min(c, L) + 1; k < Math.max(c, L); k++) if (ttc[k] < moveTime * 2 + 0.15f) pass = false;
-            if (!pass || beside[L]) continue;
-            float t = ttc[L] - (Math.abs(L - c) - 1) * moveTime;
-            if (t > bestT + 0.15f) { bestT = t; best = L; }
+            int dir = L > c ? 1 : -1, steps = Math.abs(L - c);
+            boolean ok = true;
+            for (int s2 = 1; s2 <= steps; s2++) {
+                int k = c + dir * s2;
+                float tIn = lat + (s2 - 1) * (moveTime + lat), tOut = tIn + moveTime + (k == L ? 0.15f : 0.05f);
+                if (beside[k] || ttc[k] < tOut) { ok = false; break; }
+            }
+            if (!ok) continue;
+            float v = ttc[L] - (steps - 1) * 0.05f;
+            if (v > bestV + 0.12f) { bestV = v; best = L; }
         }
+        // nothing to dodge: sit in the middle lane, from there either side is one move away (cars only show up
+        // ~0.35 s before they reach us, too late for a two-lane move)
+        if (best == c && c != 1 && !beside[1] && ttc[1] > 0.9f && ttc[c] > 0.6f) best = 1;
         if (best == c) return 0;
+        if (ttc[c] > 1.6f && bestV < 90f && best != 1) return 0;
+        if (best != pendBest || ft - pendT > 60 * MS) { pendBest = best; pendT = ft; return 0; }   // confirm on the next frame
+        pendBest = -1;
         int dir = best > c ? 1 : -1;
-        targetLane = c + dir; lastMove = ft;
-        log(String.format(Locale.US, "%d move %s (lane %d -> %d) ttc %.2f %.2f %.2f", (ft - t0) / MS, dir > 0 ? "RIGHT" : "LEFT",
-                c, best, ttc[0], ttc[1], ttc[2]));
+        targetLane = c + dir; lastMove = ft; movedDir = dir;
+        log(String.format(java.util.Locale.US, "%d move %s (lane %d -> %d) clear in %.2f %.2f %.2f%s%s%s", (ft - t0) / MS, dir > 0 ? "RIGHT" : "LEFT",
+                c, best, ttc[0], ttc[1], ttc[2], beside[0] ? " B0" : "", beside[1] ? " B1" : "", beside[2] ? " B2" : ""));
         return dir;
     }
 }
