@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 public class BrickService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "14.5";
+    private static final String VERSION = "14.6";
 
     private WindowManager wm;
     private float density;
@@ -180,6 +180,7 @@ public class BrickService extends Service {
         if (state == WAIT) {
             boolean ok = brain.layout() && brain.board();
             if (!ok) { stable = 0; idle(ft, ms); post("Watching… (" + brain.why + ")"); return; }
+            if (brain.flying()) { lastBoard = ""; post("Balls still flying…"); return; }
             lastBoardOk = ft;
             String bs = brain.boardString() + brain.balls + "@" + Math.round(brain.launchX);
             if (!bs.equals(lastBoard)) { lastBoard = bs; stableSince = ft; }

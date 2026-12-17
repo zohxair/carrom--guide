@@ -106,6 +106,23 @@ public class BrickBrain {
         return true;
     }
 
+    /** White balls anywhere in the play area (outside blocks and the launcher) = a shot is still going. */
+    boolean flying() {
+        int n = 0;
+        int yb = (int) (launchY > 0 ? launchY + 30 * u : h * 0.97f);
+        for (int y = topY + 2; y < Math.min(h - 1, yb); y += 3)
+            for (int x = 2; x < w - 2; x += 3) {
+                int c = rgb(x, y);
+                if (mn(c) < 230) continue;
+                if (launchX > 0 && Math.hypot(x - launchX, y - launchY) < 36 * u) continue;
+                int col = (int) Math.floor((x - x0) / pitchX), row = (int) Math.floor((y - y0) / pitchY);
+                if (row >= 0 && row < rows && col >= 0 && col < COLS && hp[row][col] != 0
+                        && x - cellX(col) < bw && y - cellY(row) < bh) continue;     // digits on a block
+                n++;
+            }
+        return n >= 4;
+    }
+
     // ---------- OCR (templates measured from the game's own digits) ----------
     static final int GW = 10, GH = 14;
     static final float[][] T = {
@@ -196,7 +213,7 @@ public class BrickBrain {
 
     // ---------- simulation ----------
     private final int[][] sim = new int[8][COLS];
-    float lastScore; int lastKills, lastDanger;
+    float lastScore, firstBack = -1; int lastKills, lastDanger, lastExtra;
 
     /** Shoots `balls` balls at angle deg from the launcher on a copy of the board; returns a score. */
     float shoot(float deg) {
@@ -210,7 +227,7 @@ public class BrickBrain {
         boolean[] live = new boolean[n], done = new boolean[n];
         int kills = 0, extra = 0; float dmg = 0;
         int dangerRow = rows - 1;
-        int launched = 0, alive = 0;
+        int launched = 0, alive = 0; firstBack = -1;
         float minX = ballR, maxX = w - ballR, minY = topY + ballR;
         for (int tick = 0; tick < 6000 && (launched < n || alive > 0); tick++) {
             if (launched < n && tick % emitEvery == 0) {
@@ -243,18 +260,21 @@ public class BrickBrain {
                     }
                 }
                 bx[i] = nx; by[i] = ny;
-                if (vy[i] > 0 && by[i] >= launchY - ballR) { live[i] = false; done[i] = true; alive--; }
+                if (vy[i] > 0 && by[i] >= launchY - ballR) { live[i] = false; done[i] = true; alive--; if (firstBack < 0) firstBack = bx[i]; }
             }
         }
         int danger = 0; float left = 0;
         for (int c = 0; c < COLS; c++) if (sim[dangerRow][c] > 0) { danger++; left += sim[dangerRow][c]; }
-        for (int r = 0; r < rows; r++) for (int c = 0; c < COLS; c++) if (sim[r][c] > 0) left += sim[r][c] * 0.02f * (r + 1);
-        lastKills = kills; lastDanger = danger;
-        float s = kills * 30 + dmg + extra * 25 - danger * 1000 - left;
+        // what's left counts more the closer it is to the danger line (row 4 is next turn's last row)
+        for (int r = 0; r < dangerRow; r++) for (int c = 0; c < COLS; c++) if (sim[r][c] > 0) left += sim[r][c] * RW[Math.min(RW.length - 1, r + (RW.length - dangerRow))];
+        lastKills = kills; lastDanger = danger; lastExtra = extra;
+        float s = kills * KW + dmg + extra * XW - danger * 1000 - left;
         lastScore = s;
         return s;
     }
 
+    static float KW = 30f, XW = 60f;      // tuned over simulated games
+    static float[] RW = {0.05f, 0.1f, 0.3f, 1f, 4f};
     float bestDeg = 90; float bestScore;
 
     static final float MIN_DEG = 12f, MAX_DEG = 168f;      // very flat shots: the game may not allow them
