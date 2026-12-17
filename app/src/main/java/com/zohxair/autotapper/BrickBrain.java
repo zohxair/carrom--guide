@@ -55,7 +55,7 @@ public class BrickBrain {
 
     // ---------- board ----------
     final int[][] hp = new int[8][COLS];        // 0 = empty, -1 = +ball pickup, >0 = block number
-    int blocks;
+    int blocks, unread;
     float launchX = -1, launchY = -1; int balls = 0;
 
     float cellX(int c) { return x0 + c * pitchX; }
@@ -63,7 +63,7 @@ public class BrickBrain {
 
     /** Reads the board. Returns false if something looks off (animation, balls in the way). */
     boolean board() {
-        blocks = 0;
+        blocks = 0; unread = 0;
         for (int r = 0; r < 8; r++) for (int c = 0; c < COLS; c++) hp[r][c] = 0;
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < COLS; c++) {
@@ -76,7 +76,7 @@ public class BrickBrain {
                     }
                 if (sat >= 6) {
                     int v = number(Math.round(cellX(c)), Math.round(cellY(r)), Math.round(bw), Math.round(bh), true);
-                    if (v <= 0) { why = "can't read block r" + r + " c" + c; return false; }
+                    if (v <= 0) { v = -2; unread++; }                  // filled in below with a safe guess
                     hp[r][c] = v; blocks++;
                 } else if (sat <= 1) {
                     // +1 ball ring: white ring in an empty cell
@@ -85,6 +85,13 @@ public class BrickBrain {
                     if (wn >= 4 && wn < bw * 0.45f) hp[r][c] = -1;
                 } else { why = "half a block r" + r + " c" + c; return false; }
             }
+        // a number we couldn't read: assume the biggest one on the board (plays it safe)
+        if (unread > 0) {
+            int mxv = 1;
+            for (int r = 0; r < rows; r++) for (int c = 0; c < COLS; c++) if (hp[r][c] > mxv) mxv = hp[r][c];
+            for (int r = 0; r < rows; r++) for (int c = 0; c < COLS; c++) if (hp[r][c] == -2) hp[r][c] = mxv;
+            if (unread * 2 > blocks) { why = "can't read the numbers"; return false; }
+        }
         // launcher: the white disc near the bottom
         launchX = -1;
         int yb = (int) (h * 0.97f), ya = (int) (h * 0.85f);
@@ -95,6 +102,7 @@ public class BrickBrain {
         launchX = (float) sx / n; launchY = (float) sy / n;
         balls = number(Math.round(launchX - 24 * u), Math.round(launchY - 18 * u), Math.round(48 * u), Math.round(36 * u), false);
         if (balls <= 0) balls = 1;
+        if (balls > 150) balls = 150;      // a misread: keep the simulation quick
         return true;
     }
 
@@ -249,23 +257,28 @@ public class BrickBrain {
 
     float bestDeg = 90; float bestScore;
 
-    /** Tries aim angles 8..172 degrees, refines around the best. */
+    static final float MIN_DEG = 12f, MAX_DEG = 168f;      // very flat shots: the game may not allow them
+
+    /**
+     * Tries aim angles every degree, then for the best few checks the angles 0.5 deg either side too and keeps the one
+     * whose WORST neighbour is best, so a small aim or model error can't turn a good shot into a bad one.
+     */
     float plan() {
-        float best = -Float.MAX_VALUE, bd = 90;
-        for (float d = 8; d <= 172; d += 1f) {
-            float s = shoot(d);
-            if (s > best) { best = s; bd = d; }
+        int nA = (int) (MAX_DEG - MIN_DEG) + 1;
+        float[] sc = new float[nA];
+        for (int i = 0; i < nA; i++) sc[i] = shoot(MIN_DEG + i);
+        Integer[] idx = new Integer[nA];
+        for (int i = 0; i < nA; i++) idx[i] = i;
+        java.util.Arrays.sort(idx, (x, y) -> Float.compare(sc[y], sc[x]));
+        float bd = 90, best = -Float.MAX_VALUE;
+        for (int k = 0; k < Math.min(10, nA); k++) {
+            float base = MIN_DEG + idx[k];
+            for (float d = base - 0.6f; d <= base + 0.61f; d += 0.3f) {
+                if (d < MIN_DEG || d > MAX_DEG) continue;
+                float r = Math.min(shoot(d), Math.min(shoot(d - 0.5f), shoot(d + 0.5f)));
+                if (r > best) { best = r; bd = d; }
+            }
         }
-        float lo = bd - 1, hi = bd + 1;
-        for (float d = lo; d <= hi; d += 0.2f) {
-            if (d < 6 || d > 174) continue;
-            float s = shoot(d);
-            if (s > best) { best = s; bd = d; }
-        }
-        // prefer the middle of a run of equally good angles (robust to small aim errors)
-        float s0 = shoot(bd - 0.6f), s1 = shoot(bd + 0.6f);
-        if (s0 < best - 20 && s1 >= best - 20) bd += 0.3f;
-        else if (s1 < best - 20 && s0 >= best - 20) bd -= 0.3f;
         bestDeg = bd; bestScore = shoot(bd);
         return bd;
     }

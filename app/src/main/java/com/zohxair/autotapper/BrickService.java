@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 public class BrickService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "14.3";
+    private static final String VERSION = "14.5";
 
     private WindowManager wm;
     private float density;
@@ -133,7 +133,12 @@ public class BrickService extends Service {
             if (recStart == 0) recStart = ft;
             long ms = (ft - recStart) / 1_000_000L;
 
-            step(ft, ms);
+            try { step(ft, ms); }
+            catch (Throwable e) {
+                brain.log(ms + " ERROR " + e);
+                if (TapAccessibility.isHeld()) TapAccessibility.release();
+                state = WAIT; stateT = ft;
+            }
             if ((frameNo++ & 1) == 0) record(ft);
         } finally {
             img.close();
@@ -160,7 +165,14 @@ public class BrickService extends Service {
         float R = 230 * brain.u * SCALE, D = 160 * brain.u * SCALE;
         if (model == 2) return new float[]{p0x + D * c, p0y + D * sn};
         if (model == 3) return new float[]{p0x - D * c, p0y - D * sn};
-        return new float[]{sx(brain.launchX) + R * c, sy(brain.launchY) + R * sn};
+        float lx = sx(brain.launchX), ly = sy(brain.launchY), m = 12;
+        float W = realW - m, Hh = realH - m;
+        if (c < -1e-3f) R = Math.min(R, (lx - m) / -c);
+        if (c > 1e-3f) R = Math.min(R, (W - lx) / c);
+        if (sn < -1e-3f) R = Math.min(R, (ly - m) / -sn);
+        if (sn > 1e-3f) R = Math.min(R, (Hh - ly) / sn);
+        R = Math.max(R, 30);
+        return new float[]{lx + R * c, ly + R * sn};
     }
 
     private void step(long ft, long ms) {
@@ -212,7 +224,7 @@ public class BrickService extends Service {
             float e = target - brain.aimSeen;
             while (e > 180) e -= 360; while (e < -180) e += 360;
             brain.log(String.format(Locale.US, "%d aim: want %.1f see %.1f (finger for %.1f)", ms, target, brain.aimSeen, phi));
-            if (Math.abs(e) < 0.35f || iter >= 8) {
+            if (Math.abs(e) < 0.35f || (iter >= 12 && Math.abs(e) < 2f) || iter >= 20) {
                 TapAccessibility.release();
                 shots++; state = FLY; stateT = ft;
                 post(String.format(Locale.US, "Shot %d at %.1f° (clears %d)", shots, brain.aimSeen, brain.lastKills));

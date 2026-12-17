@@ -19,12 +19,14 @@ public class TapAccessibility extends AccessibilityService {
     /** Shorter presses register sooner in games that react when the finger lifts. */
     static boolean tap(float x, float y, long pressMs) {
         if (instance == null) return false;
-        Path p = new Path();
-        p.moveTo(x, y);
-        GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(p, 0, pressMs))
-                .build();
-        return instance.dispatchGesture(g, null, null);
+        try {
+            Path p = new Path();
+            p.moveTo(cx(x), cy(y));
+            GestureDescription g = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(p, 0, pressMs))
+                    .build();
+            return instance.dispatchGesture(g, null, null);
+        } catch (Throwable t) { return false; }
     }
 
     // ---------- press and hold (for "hold to ..." games) ----------
@@ -35,20 +37,33 @@ public class TapAccessibility extends AccessibilityService {
     static synchronized boolean isHeld() { return held != null; }
 
     /** Puts a finger down and keeps it there until {@link #release()} (a stroke that "will continue"). */
+    /** Keeps a point on the screen (a gesture with a negative coordinate throws). */
+    static float cx(float x) {
+        int w = 10000;
+        try { if (instance != null) w = instance.getResources().getDisplayMetrics().widthPixels; } catch (Throwable ignored) { }
+        return Math.max(1f, Math.min(Math.max(2, w) - 2f, x));
+    }
+    static float cy(float y) { return Math.max(1f, y); }
+
     static synchronized boolean press(float x, float y) {
         if (instance == null) return false;
         if (held != null) return true;
+        x = cx(x); y = cy(y);
         Path p = new Path();
         p.moveTo(x, y);
-        final GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(p, 0, 8, true);
+        final GestureDescription.StrokeDescription s;
+        try { s = new GestureDescription.StrokeDescription(p, 0, 8, true); }
+        catch (Throwable t) { return false; }
         final int gen = ++holdGen;
         held = s; heldX = x; heldY = y;
-        boolean ok = instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(),
+        boolean ok;
+        try { ok = instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(),
                 new GestureResultCallback() {
                     @Override public void onCancelled(GestureDescription g) {
                         synchronized (TapAccessibility.class) { if (holdGen == gen && held == s) held = null; }
                     }
-                }, null);
+                }, null); }
+        catch (Throwable t) { ok = false; }
         if (!ok) held = null;
         return ok;
     }
@@ -56,6 +71,7 @@ public class TapAccessibility extends AccessibilityService {
     /** Slides the held finger to (x,y) over ms milliseconds, keeping it down. */
     static synchronized boolean moveTo(float x, float y, long ms) {
         if (instance == null || held == null) return false;
+        x = cx(x); y = cy(y);
         Path p = new Path();
         p.moveTo(heldX, heldY);
         p.lineTo(x, y);
@@ -63,7 +79,8 @@ public class TapAccessibility extends AccessibilityService {
         try { s = held.continueStroke(p, 0, Math.max(1, ms), true); }
         catch (Throwable t) { return false; }
         held = s; heldX = x; heldY = y;
-        return instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), null, null);
+        try { return instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), null, null); }
+        catch (Throwable t) { return false; }
     }
 
     /** Lifts the finger put down by {@link #press}. */
@@ -76,7 +93,8 @@ public class TapAccessibility extends AccessibilityService {
         catch (Throwable t) { held = null; return false; }
         held = null;
         holdGen++;
-        return instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), null, null);
+        try { return instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(), null, null); }
+        catch (Throwable t) { return false; }
     }
 
     /** Several quick taps in one gesture, one after another (gapMs apart), so none cancels another. */
