@@ -289,7 +289,6 @@ public class BrickBrain {
 
     /** Can the finger get to where this angle needs it (on screen, far enough from the launcher)? */
     boolean feasible(float deg) {
-        for (int i = 0; i < nBanned; i++) if (Math.abs(deg - banned[i]) < 9) return false;
         if (aimModel != 1) return true;
         double a = Math.toRadians(deg);
         float c = (float) Math.cos(a), sn = (float) Math.sin(a), m = 8 * u, R = 1e9f;
@@ -299,7 +298,38 @@ public class BrickBrain {
         return R >= 110 * u;
     }
 
+    /** Half-width (deg) of the aim error the plan has to survive; the real shot is never exactly the planned one. */
+    static float WIN = 3.0f;
+    static int MODE = 1;     // 0 = old sharp plan, 1 = robust plan
+
     float plan() {
+        if (MODE == 0) return planSharp();
+        // score every half degree, then judge each angle by the shots around it: a shot that only works if it is
+        // exact (threading a gap after three wall bounces) is worth little, a shot that works across the window is
+        // what actually happens on the phone
+        int nA = (int) ((MAX_DEG - MIN_DEG) * 2) + 1;
+        float[] sc = new float[nA]; boolean[] ok = new boolean[nA];
+        for (int i = 0; i < nA; i++) { float d = MIN_DEG + i * 0.5f; ok[i] = feasible(d); sc[i] = ok[i] ? shoot(d) : 0; }
+        int hw = Math.max(1, Math.round(WIN * 2));
+        float best = -Float.MAX_VALUE; float bd = 90;
+        for (int i = 0; i < nA; i++) {
+            if (!ok[i]) continue;
+            float sum = 0, wsum = 0, worst = Float.MAX_VALUE;
+            for (int k = -hw; k <= hw; k++) {
+                int j = Math.max(0, Math.min(nA - 1, i + k));
+                float v = ok[j] ? sc[j] : sc[i] - 500;
+                float wt = 1f - Math.abs(k) / (float) (hw + 1);
+                sum += v * wt; wsum += wt; worst = Math.min(worst, v);
+            }
+            float r = 0.75f * sum / wsum + 0.25f * worst;
+            if (r > best) { best = r; bd = MIN_DEG + i * 0.5f; }
+        }
+        if (best == -Float.MAX_VALUE) { bestDeg = 90; bestScore = shoot(90); return 90; }
+        bestDeg = bd; bestScore = shoot(bd);
+        return bd;
+    }
+
+    float planSharp() {
         int nA = (int) (MAX_DEG - MIN_DEG) + 1;
         float[] sc = new float[nA];
         for (int i = 0; i < nA; i++) sc[i] = feasible(MIN_DEG + i) ? shoot(MIN_DEG + i) : -Float.MAX_VALUE;

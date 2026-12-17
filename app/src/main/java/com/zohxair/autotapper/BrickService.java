@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 public class BrickService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "14.7";
+    private static final String VERSION = "14.8";
 
     private WindowManager wm;
     private float density;
@@ -75,7 +75,7 @@ public class BrickService extends Service {
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
         prefs = getSharedPreferences("brick", MODE_PRIVATE);
-        model = prefs.getInt("model", 0);
+        model = 1;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
@@ -164,7 +164,7 @@ public class BrickService extends Service {
     private float[] finger(float ph) {
         double a = Math.toRadians(ph);
         float c = (float) Math.cos(a), sn = (float) -Math.sin(a);
-        float R = 230 * brain.u * SCALE, D = 160 * brain.u * SCALE;
+        float R = 380 * brain.u * SCALE, D = 160 * brain.u * SCALE;
         if (model == 2) return new float[]{p0x + D * c, p0y + D * sn};
         if (model == 3) return new float[]{p0x - D * c, p0y - D * sn};
         float lx = sx(brain.launchX), ly = sy(brain.launchY), m = 12;
@@ -195,69 +195,38 @@ public class BrickService extends Service {
                     ms, brain.balls, brain.launchX, brain.boardString(), d, brain.bestScore, brain.lastKills, brain.lastDanger, (System.nanoTime() - t0) / 1e6));
             target = d; iter = 0; phi = target; nudged = false;
             // finger down: for a known model straight where it should go, else a probe above the launcher
-            if (model == 0) { p0x = sx(brain.launchX); p0y = sy(brain.launchY - 400 * brain.u); probeStage = 0; }
-            else if (model == 1) {
+            {
                 // finger down a little short of the spot, then slide onto it (it's a drag game)
                 float[] f = finger(phi); float lx = sx(brain.launchX), ly = sy(brain.launchY);
                 p0x = lx + (f[0] - lx) * 0.8f; p0y = ly + (f[1] - ly) * 0.8f;
             }
-            else { p0x = sx(w2()); p0y = sy(brain.launchY - (model == 3 ? 420 : 300) * brain.u); }
             if (!TapAccessibility.press(p0x, p0y)) { main.post(() -> status.setText("Hold FAILED: turn Auto Tapper on in Settings > Accessibility")); return; }
-            if (model >= 1) { TapAccessibility.moveTo(finger(phi)[0], finger(phi)[1], 40); }
+            TapAccessibility.moveTo(finger(phi)[0], finger(phi)[1], 40);
             state = AIM; stateT = ft;
             post(String.format(Locale.US, "Aiming %.1f°…", target));
         } else if (state == AIM) {
-            if (ft - stateT < 110_000_000L) return;                     // let the game draw the aim line
-            if (model == 0) {
-                // probe: slide right a little and see which way the aim line points
-                if (probeStage == 0) { TapAccessibility.moveTo(p0x + 50 * brain.u * SCALE, p0y, 30); probeStage = 1; stateT = ft; return; }
-                if (!brain.readAim()) {
-                    if (probeStage == 1) { TapAccessibility.moveTo(p0x + 110 * brain.u * SCALE, p0y, 30); probeStage = 2; stateT = ft; return; }
-                    brain.log(ms + " no aim line while dragging; trying 'toward the finger'");
-                    model = 1;
-                } else {
-                    float a = brain.aimSeen;
-                    model = (a > 55 && a < 110) ? 1 : (a <= 55 ? 2 : 3);
-                    brain.log(String.format(Locale.US, "%d drag probe: aim %.1f -> model %d", ms, a, model));
-                }
-                prefs.edit().putInt("model", model).apply();
-                phi = target;
+            // The game aims from the launcher straight at the finger (seen in your video), so the finger spot alone
+            // sets the shot. The aim dots are only a cross-check: one or two small corrections if they clearly
+            // disagree, then let go. Never more than ~0.6 s with the finger down, and never lift without shooting.
+            if (ft - stateT < 150_000_000L) return;
+            boolean seen = brain.readAim();
+            float e = 0;
+            if (seen) {
+                e = target - brain.aimSeen;
+                while (e > 180) e -= 360; while (e < -180) e += 360;
+                brain.log(String.format(Locale.US, "%d aim: want %.1f see %.1f (finger for %.1f)", ms, target, brain.aimSeen, phi));
+            }
+            if (seen && iter < 2 && Math.abs(e) > 1.5f && Math.abs(e) < 15f) {
+                phi += e * 0.8f;
                 float[] f = finger(phi);
-                TapAccessibility.moveTo(f[0], f[1], 40);
-                stateT = ft; return;
+                TapAccessibility.moveTo(f[0], f[1], 25);
+                iter++; stateT = ft; return;
             }
-            if (!brain.readAim()) {
-                // no aim line: the game may want the finger to move first - slide it a bit further out along the shot
-                if (!nudged && ft - stateT > 250_000_000L) {
-                    nudged = true;
-                    float[] f = finger(phi);
-                    float lx = sx(brain.launchX), ly = sy(brain.launchY);
-                    TapAccessibility.moveTo(f[0] + (f[0] - lx) * 0.25f, f[1] + (f[1] - ly) * 0.25f, 40);
-                    return;
-                }
-                if (ft - stateT > 700_000_000L) {
-                    // still nothing: this angle can't be aimed from here. Lift the finger (no shot) and plan another
-                    brain.log(String.format(Locale.US, "%d no aim line for %.1f deg: trying another angle", ms, target));
-                    TapAccessibility.release();
-                    if (brain.nBanned < brain.banned.length) brain.banned[brain.nBanned++] = target;
-                    state = WAIT; stateT = ft - 700_000_000L; stableSince = ft - 400_000_000L;
-                }
-                return;
-            }
-            float e = target - brain.aimSeen;
-            while (e > 180) e -= 360; while (e < -180) e += 360;
-            brain.log(String.format(Locale.US, "%d aim: want %.1f see %.1f (finger for %.1f)", ms, target, brain.aimSeen, phi));
-            if (Math.abs(e) < 0.35f || (iter >= 12 && Math.abs(e) < 2f) || iter >= 20) {
-                TapAccessibility.release();
-                shots++; state = FLY; stateT = ft;
-                post(String.format(Locale.US, "Shot %d at %.1f° (clears %d)", shots, brain.aimSeen, brain.lastKills));
-                return;
-            }
-            phi += e;
-            if (Math.abs(e) > 25 && iter >= 2) { model = 0; prefs.edit().putInt("model", 0).apply(); }   // model was wrong: re-probe next shot
-            float[] f = finger(phi);
-            TapAccessibility.moveTo(f[0], f[1], 25);
-            iter++; stateT = ft;
+            if (!seen && ft - stateT < 300_000_000L) return;
+            TapAccessibility.release();
+            shots++; state = FLY; stateT = ft;
+            brain.log(String.format(Locale.US, "%d shot %d at %.1f (finger for %.1f, dots %s)", ms, shots, target, phi, seen ? String.format(Locale.US, "%.1f", brain.aimSeen) : "not seen"));
+            post(String.format(Locale.US, "Shot %d at %.1f° (clears %d)", shots, target, brain.lastKills));
         } else if (state == FLY) {
             if (ft - stateT > 800_000_000L) { state = WAIT; stateT = ft - 700_000_000L; lastBoard = ""; }
         }
