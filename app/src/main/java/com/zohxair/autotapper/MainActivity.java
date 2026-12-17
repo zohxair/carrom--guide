@@ -37,6 +37,12 @@ public class MainActivity extends Activity {
         piano.setOnClickListener(v -> { mode = PianoService.class; begin(); });
         root.addView(piano);
 
+        Button car = new Button(this);
+        car.setText("Start Lane Racer Bot");
+        car.setTextSize(18);
+        car.setOnClickListener(v -> { mode = CarService.class; begin(); });
+        root.addView(car);
+
         Button swing = new Button(this);
         swing.setText("Start Tongue Swing Bot");
         swing.setTextSize(18);
@@ -112,6 +118,10 @@ public class MainActivity extends Activity {
                 + "Color Reflex Bot\n"
                 + "Run SPEED TEST once (about 1 minute, don't touch the screen). Then open Color Reflex, tap START "
                 + "on the panel and start the round. It taps the instant the background colour changes.\n\n"
+                + "Lane Racer Bot\n"
+                + "Open the lanes game, tap START on the panel (top-left), then tap the game once to start driving. "
+                + "It finds the lanes from the yellow dashes, sees every car coming and taps left/right to move to "
+                + "the clearest lane. Saves Download/car_debug_….zip when a game ends.\n\n"
                 + "Tongue Swing Bot\n"
                 + "Open Tongue Swing, tap START on the panel (top-left). It starts the game for you, then holds and "
                 + "lets go by itself, planning a second ahead to stay clear of every barrier. A debug zip is saved in "
