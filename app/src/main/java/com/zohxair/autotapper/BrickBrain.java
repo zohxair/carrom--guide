@@ -283,18 +283,35 @@ public class BrickBrain {
      * Tries aim angles every degree, then for the best few checks the angles 0.5 deg either side too and keeps the one
      * whose WORST neighbour is best, so a small aim or model error can't turn a good shot into a bad one.
      */
+    /** 1 = the game aims at the finger from the launcher: then the finger has to fit on the screen along the shot. */
+    int aimModel = 0;
+    final float[] banned = new float[16]; int nBanned = 0;     // angles that didn't work on this board
+
+    /** Can the finger get to where this angle needs it (on screen, far enough from the launcher)? */
+    boolean feasible(float deg) {
+        for (int i = 0; i < nBanned; i++) if (Math.abs(deg - banned[i]) < 9) return false;
+        if (aimModel != 1) return true;
+        double a = Math.toRadians(deg);
+        float c = (float) Math.cos(a), sn = (float) Math.sin(a), m = 8 * u, R = 1e9f;
+        if (c < -1e-3f) R = Math.min(R, (launchX - m) / -c);
+        if (c > 1e-3f) R = Math.min(R, (w - m - launchX) / c);
+        if (sn > 1e-3f) R = Math.min(R, (launchY - topY) / sn);
+        return R >= 110 * u;
+    }
+
     float plan() {
         int nA = (int) (MAX_DEG - MIN_DEG) + 1;
         float[] sc = new float[nA];
-        for (int i = 0; i < nA; i++) sc[i] = shoot(MIN_DEG + i);
+        for (int i = 0; i < nA; i++) sc[i] = feasible(MIN_DEG + i) ? shoot(MIN_DEG + i) : -Float.MAX_VALUE;
         Integer[] idx = new Integer[nA];
         for (int i = 0; i < nA; i++) idx[i] = i;
         java.util.Arrays.sort(idx, (x, y) -> Float.compare(sc[y], sc[x]));
         float bd = 90, best = -Float.MAX_VALUE;
+        if (sc[idx[0]] == -Float.MAX_VALUE) { bestDeg = 90; bestScore = shoot(90); return 90; }
         for (int k = 0; k < Math.min(10, nA); k++) {
             float base = MIN_DEG + idx[k];
             for (float d = base - 0.6f; d <= base + 0.61f; d += 0.3f) {
-                if (d < MIN_DEG || d > MAX_DEG) continue;
+                if (d < MIN_DEG || d > MAX_DEG || !feasible(d)) continue;
                 float r = Math.min(shoot(d), Math.min(shoot(d - 0.5f), shoot(d + 0.5f)));
                 if (r > best) { best = r; bd = d; }
             }

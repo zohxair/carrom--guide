@@ -38,7 +38,7 @@ import java.util.Locale;
  */
 public class BrickService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "14.6";
+    private static final String VERSION = "14.7";
 
     private WindowManager wm;
     private float density;
@@ -151,6 +151,8 @@ public class BrickService extends Service {
     private long stableSince = 0, stateT = 0, lastBoardOk = 0;
     private String lastBoard = "";
     private float target, phi;
+    private String bannedFor = "";
+    private boolean nudged = false;
     private int model = 0;              // how the game turns the drag into an aim: 1 toward the finger (from the
                                         // launcher), 2 the drag direction, 3 opposite the drag (slingshot); 0 = not known yet
     private int probeStage = 0;
@@ -185,17 +187,23 @@ public class BrickService extends Service {
             String bs = brain.boardString() + brain.balls + "@" + Math.round(brain.launchX);
             if (!bs.equals(lastBoard)) { lastBoard = bs; stableSince = ft; }
             if (ft - stableSince < 350_000_000L || ft - stateT < 700_000_000L) return;
+            if (!bs.equals(bannedFor)) { brain.nBanned = 0; bannedFor = bs; }
+            brain.aimModel = model;
             long t0 = System.nanoTime();
             float d = brain.plan();
             brain.log(String.format(Locale.US, "%d board (balls %d at x %.0f):%n%s-> aim %.1f deg, score %.0f, clears %d, left on the last row %d (%.0f ms)",
                     ms, brain.balls, brain.launchX, brain.boardString(), d, brain.bestScore, brain.lastKills, brain.lastDanger, (System.nanoTime() - t0) / 1e6));
-            target = d; iter = 0; phi = target;
+            target = d; iter = 0; phi = target; nudged = false;
             // finger down: for a known model straight where it should go, else a probe above the launcher
             if (model == 0) { p0x = sx(brain.launchX); p0y = sy(brain.launchY - 400 * brain.u); probeStage = 0; }
-            else if (model == 1) { float[] f = finger(phi); p0x = f[0]; p0y = f[1]; }
+            else if (model == 1) {
+                // finger down a little short of the spot, then slide onto it (it's a drag game)
+                float[] f = finger(phi); float lx = sx(brain.launchX), ly = sy(brain.launchY);
+                p0x = lx + (f[0] - lx) * 0.8f; p0y = ly + (f[1] - ly) * 0.8f;
+            }
             else { p0x = sx(w2()); p0y = sy(brain.launchY - (model == 3 ? 420 : 300) * brain.u); }
             if (!TapAccessibility.press(p0x, p0y)) { main.post(() -> status.setText("Hold FAILED: turn Auto Tapper on in Settings > Accessibility")); return; }
-            if (model >= 2) { TapAccessibility.moveTo(finger(phi)[0], finger(phi)[1], 40); }
+            if (model >= 1) { TapAccessibility.moveTo(finger(phi)[0], finger(phi)[1], 40); }
             state = AIM; stateT = ft;
             post(String.format(Locale.US, "Aiming %.1f°…", target));
         } else if (state == AIM) {
@@ -219,7 +227,21 @@ public class BrickService extends Service {
                 stateT = ft; return;
             }
             if (!brain.readAim()) {
-                if (ft - stateT > 600_000_000L) { brain.log(ms + " lost the aim line: letting go"); TapAccessibility.release(); state = FLY; stateT = ft; }
+                // no aim line: the game may want the finger to move first - slide it a bit further out along the shot
+                if (!nudged && ft - stateT > 250_000_000L) {
+                    nudged = true;
+                    float[] f = finger(phi);
+                    float lx = sx(brain.launchX), ly = sy(brain.launchY);
+                    TapAccessibility.moveTo(f[0] + (f[0] - lx) * 0.25f, f[1] + (f[1] - ly) * 0.25f, 40);
+                    return;
+                }
+                if (ft - stateT > 700_000_000L) {
+                    // still nothing: this angle can't be aimed from here. Lift the finger (no shot) and plan another
+                    brain.log(String.format(Locale.US, "%d no aim line for %.1f deg: trying another angle", ms, target));
+                    TapAccessibility.release();
+                    if (brain.nBanned < brain.banned.length) brain.banned[brain.nBanned++] = target;
+                    state = WAIT; stateT = ft - 700_000_000L; stableSince = ft - 400_000_000L;
+                }
                 return;
             }
             float e = target - brain.aimSeen;
@@ -244,7 +266,7 @@ public class BrickService extends Service {
     private float w2() { return brain.w / 2f; }
 
     private void idle(long ft, long ms) {
-        if (lastBoardOk > 0 && ft - lastBoardOk > 4_000_000_000L && shots > 0) gameOver(ms);
+        if (lastBoardOk > 0 && ft - lastBoardOk > 10_000_000_000L && shots > 0) gameOver(ms);
     }
 
     private static String t(float v) { return v > 9 ? "∞" : String.format(Locale.US, "%.2fs", v); }
