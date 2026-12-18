@@ -37,6 +37,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".CarService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".DobleService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".BrickService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TapAccessibility" android:exported="true"

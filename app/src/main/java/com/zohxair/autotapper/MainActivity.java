@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button doble = new Button(this);
+        doble.setText("Start Doble Bot");
+        doble.setTextSize(18);
+        doble.setOnClickListener(v -> { mode = DobleService.class; begin(); });
+        root.addView(doble);
+
         Button car = new Button(this);
         car.setText("Start Lane Racer Bot");
         car.setTextSize(18);
@@ -130,6 +136,12 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Doble Bot\n"
+                + "Open Doble, tap START on the panel (top-left), then press Start in the game. It watches both ships "
+                + "and every block and gem, and taps a side to move a ship as soon as a block is coming and the other "
+                + "lane is clear. It reads the CONTROLS WILL SWAP countdown and the gold middle line, so it keeps "
+                + "steering the right ship after a swap. Don't touch the screen. Saves Download/doble_debug_….zip "
+                + "when a game ends.\n\n"
                 + "Lane Racer Bot\n"
                 + "Open the lanes game, tap START on the panel (top-left), then tap the game once to start driving. "
                 + "It finds the lanes from the yellow dashes, sees every car coming and taps left/right to move to "
