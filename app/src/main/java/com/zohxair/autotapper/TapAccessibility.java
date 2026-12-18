@@ -16,6 +16,20 @@ public class TapAccessibility extends AccessibilityService {
 
     static boolean tap(float x, float y) { return tap(x, y, 40); }
 
+    /** One tap that starts after delayMs (lets a tap land between frames). */
+    static boolean tapAfter(float x, float y, long delayMs, long pressMs) {
+        TapAccessibility svc = instance;
+        if (svc == null) return false;
+        try {
+            Path p = new Path();
+            p.moveTo(cx(x), cy(y));
+            GestureDescription g = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(p, Math.max(0, delayMs), pressMs))
+                    .build();
+            return svc.dispatchGesture(g, null, null);
+        } catch (RuntimeException e) { return false; }
+    }
+
     /** Shorter presses register sooner in games that react when the finger lifts. */
     static boolean tap(float x, float y, long pressMs) {
         if (instance == null) return false;
