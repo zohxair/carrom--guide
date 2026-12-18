@@ -34,7 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Plays "Telephone": reads the orange digits in the strip (the ones still to type), and presses the
+ * Plays "Telephone" (v14.9: types ahead from the digit stream instead of one press per screen check). Reads the strip, and presses the
  * matching keypad keys left to right. It waits until each press shows up on screen (the digit turns
  * grey) before the next one, so it never presses the same digit twice.
  * Digit shapes were learned from a screen recording of the game.
@@ -83,11 +83,63 @@ public class PhoneService extends Service {
     private final float[] keyX = new float[10], keyY = new float[10];
     private boolean keysFound = false;
 
-    // typing state
-    private String tapS = null;        // orange digits on screen when we last pressed
-    private float tapX = 0;
-    private long tapTime = 0, lastTap = 0;
-    private int presses = 0;
+    // typing state. The strip shows the last few digits of one long stream: grey = typed, orange = still to type.
+    // We keep the whole stream (seq) as it arrives and type from it at our own pace, so a blurry frame while the
+    // strip slides doesn't stop the typing; the grey/orange split tells us how many presses the game has taken.
+    private static final int SEQ = 4096, AHEAD = 4;
+    private static final long GAP_MS = 50, PRESS_MS = 22, LOST_MS = 380;
+    private final int[] seq = new int[SEQ];
+    private final long[] sentAt = new long[SEQ];
+    private int seqLen = 0, sent = 0, confirmed = 0, presses = 0;
+    private long lastTap = 0, lastClean = 0;
+    private final int[] win = new int[12]; private int winN = 0, winOrange = 0;
+
+    /** All digits in the strip read cleanly (no blur, even spacing)? Fills win[] and winOrange. */
+    private boolean readWindow(List<Glyph> gl, int w) {
+        winN = 0; winOrange = 0;
+        if (gl.isEmpty() || gl.size() > win.length) return false;
+        for (Glyph g : gl) if (g.digit < 0 && g.orange) return false;     // a grey digit we can't read is a wildcard
+        float pitch = gl.size() > 1 ? (gl.get(gl.size() - 1).x - gl.get(0).x) / (gl.size() - 1) : w;
+        if (pitch < w * 0.08f) return false;
+        boolean seenOrange = false;
+        for (int i = 0; i < gl.size(); i++) {
+            Glyph g = gl.get(i);
+            if (i > 0) { float d = g.x - gl.get(i - 1).x; if (d < 0.8f * pitch || d > 1.2f * pitch) return false; }
+            if (g.orange) { seenOrange = true; winOrange++; } else if (seenOrange) return false;   // grey after orange: misread
+            win[winN++] = g.digit;
+        }
+        return true;
+    }
+
+    /** Line the window up with the stream we have, append the new digits, update how many the game has taken. */
+    private void learn(long now) {
+        lastClean = now;
+        if (seqLen == 0) {
+            for (int i = 0; i < winN; i++) seq[i] = win[i];
+            seqLen = winN; confirmed = sent = winN - winOrange;
+            return;
+        }
+        int pending = 0;                 // presses sent recently enough that they may not show yet
+        for (int i = sent; i > confirmed && i > sent - AHEAD - 2; i--) if (now - sentAt[i % SEQ] < LOST_MS) pending++;
+        int pick = -1;
+        for (int pass = 0; pass < 2 && pick < 0; pass++)
+            for (int add = 0; add <= Math.min(winN, 6); add++) {
+                int o = winN - add;                     // digits of the window already in seq
+                if (o > seqLen) continue;
+                boolean match = true;
+                for (int i = 0; i < o && match; i++) match = win[i] < 0 || seq[(seqLen - o + i) % SEQ] < 0 || seq[(seqLen - o + i) % SEQ] == win[i];
+                if (!match) continue;
+                int T = seqLen + add - winOrange;       // typed so far according to the colours
+                if (pass == 0 && (T > sent || T < sent - pending)) continue;
+                pick = add; break;
+            }
+        if (pick < 0) return;
+        for (int i = winN - pick; i < winN; i++) seq[(seqLen++) % SEQ] = win[i];
+        int T = seqLen - winOrange;
+        confirmed = Math.max(0, T);
+        if (T > sent) sent = T;                         // the game took more than we sent (manual taps): follow it
+        else if (T < sent && now - sentAt[(T + 1) % SEQ] > LOST_MS) { sent = T; lastTap = now - GAP_MS + 30; }   // the oldest press never showed: lost, type from there again
+    }
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -241,7 +293,7 @@ public class PhoneService extends Service {
                 Glyph g = new Glyph();
                 g.x = (cuts[j] + cuts[j + 1] - 1) / 2f;
                 g.orange = isO[k];
-                if (g.orange) classify(g, cuts[j], cuts[j + 1] - 1, top[k], bot[k]);
+                classify(g, cuts[j], cuts[j + 1] - 1, top[k], bot[k]);
                 res.add(g);
             }
         }
@@ -251,11 +303,13 @@ public class PhoneService extends Service {
     private final float[] canvas = new float[N * N];
 
     /** Scale the digit into 32x32 (keeping its shape) and compare with each learned digit. */
+    private boolean ink(Glyph g, int c) { return g.orange ? isOrange(c) : isGrey(c); }
+
     private void classify(Glyph g, int x0, int x1, int y0, int y1) {
         // tight box of orange ink
         int l = x1, r = x0, t = y1, b = y0;
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
-            if (isOrange(px(x, y))) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
+            if (ink(g, px(x, y))) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
         if (r < l || b < t) return;
         int bw = r - l + 1, bhh = b - t + 1;
         float sc = (float) N / Math.max(bw, bhh);
@@ -267,7 +321,7 @@ public class PhoneService extends Service {
             for (int i = 0; i < ow; i++) {
                 int sx0 = l + (int) (i / sc), sx1 = Math.max(sx0 + 1, l + (int) ((i + 1) / sc));
                 int on = 0, tot = 0;
-                for (int yy = sy0; yy < sy1 && yy <= b; yy++) for (int xx = sx0; xx < sx1 && xx <= r; xx++) { tot++; if (isOrange(px(xx, yy))) on++; }
+                for (int yy = sy0; yy < sy1 && yy <= b; yy++) for (int xx = sx0; xx < sx1 && xx <= r; xx++) { tot++; if (ink(g, px(xx, yy))) on++; }
                 canvas[(oy + j) * N + ox + i] = tot > 0 ? (float) on / tot : 0;
             }
         }
@@ -297,35 +351,21 @@ public class PhoneService extends Service {
             if (!keysFound) findKeys(w, h);
 
             List<Glyph> gl = readStrip(w, h);
-            StringBuilder sb = new StringBuilder();
-            float xL = -1;
-            boolean unsure = false;
-            for (Glyph g : gl) {
-                if (!g.orange) continue;
-                if (g.digit < 0) { unsure = true; break; }
-                if (xL < 0) xL = g.x;
-                sb.append((char) ('0' + g.digit));
-            }
-            String S = sb.toString();
             long now = SystemClock.uptimeMillis();
-            float pitch = w * 0.155f;
-
-            // did our last press show up? (the digit we pressed is no longer first in line)
-            if (tapS != null) {
-                boolean registered = !S.startsWith(tapS) || (xL >= 0 && xL - tapX > 0.5f * pitch);
-                if (registered || now - tapTime > 700) tapS = null;
-            }
-            if (unsure) { post("Reading…  presses " + presses); return; }
-            if (tapS == null && !S.isEmpty() && now - lastTap >= 60) {
-                int d = S.charAt(0) - '0';
-                tapS = S; tapX = xL; tapTime = now; lastTap = now;
-                presses++;
+            boolean clean = readWindow(gl, w);
+            if (clean) learn(now);
+            else if (seqLen > 0 && now - lastClean > 1500) { seqLen = 0; post("Lost track - re-reading…  presses " + presses); }
+            if (seqLen > 0 && sent < seqLen && sent - confirmed < AHEAD && now - lastTap >= GAP_MS) {
+                int d = seq[sent % SEQ];
+                if (d < 0) { seqLen = 0; return; }
+                sent++; presses++; lastTap = now;
+                sentAt[sent % SEQ] = now;
                 final float tx = keyX[d] * SCALE, ty = keyY[d] * SCALE;
                 main.post(() -> {
-                    if (!TapAccessibility.tap(tx, ty)) status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility");
+                    if (!TapAccessibility.tap(tx, ty, PRESS_MS)) status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility");
                 });
             }
-            post("To type: " + (S.isEmpty() ? "-" : S) + "  ·  presses " + presses);
+            post(seqLen == 0 ? "Reading…  presses " + presses : "Queue " + Math.max(0, seqLen - sent) + " · typed " + confirmed + " · presses " + presses);
         } finally {
             img.close();
         }
@@ -369,7 +409,7 @@ public class PhoneService extends Service {
             running = !running;
             runBtn.setText(running ? "STOP" : "START");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
-            if (running) { keysFound = false; tapS = null; presses = 0; }
+            if (running) { keysFound = false; seqLen = 0; sent = 0; confirmed = 0; presses = 0; lastTap = 0; }
             else status.setText("Stopped");
         });
         close.setOnClickListener(v -> stopSelf());
