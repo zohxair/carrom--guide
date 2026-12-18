@@ -43,6 +43,18 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button tramp = new Button(this);
+        tramp.setText("Start Trampbox Bot");
+        tramp.setTextSize(18);
+        tramp.setOnClickListener(v -> { mode = TrampService.class; begin(); });
+        root.addView(tramp);
+
+        Button danger = new Button(this);
+        danger.setText("Start Dangerwall Bot");
+        danger.setTextSize(18);
+        danger.setOnClickListener(v -> { mode = DangerService.class; begin(); });
+        root.addView(danger);
+
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
         doble.setTextSize(18);
@@ -136,6 +148,15 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Trampbox Bot\n"
+                + "Open Trampbox, tap START on the panel (top-left), then start the game. It puts a finger down and "
+                + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
+                + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
+                + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Dangerwall Bot\n"
+                + "Open Dangerwall, press Start, tap START on the panel. It reads the spikes on the wall the box is "
+                + "flying to, predicts the flight and taps only when that keeps it clear of every spike and the red "
+                + "lines. It measures the jump and gravity itself. Saves Download/dangerwall_debug_….zip.\n\n"
                 + "Doble Bot\n"
                 + "Open Doble, tap START on the panel (top-left), then press Start in the game. It watches both ships "
                 + "and every block and gem, and taps a side to move a ship as soon as a block is coming and the other "
