@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button toggle = new Button(this);
+        toggle.setText("Start Toggle Bot");
+        toggle.setTextSize(18);
+        toggle.setOnClickListener(v -> { mode = ToggleService.class; begin(); });
+        root.addView(toggle);
+
         Button tramp = new Button(this);
         tramp.setText("Start Trampbox Bot");
         tramp.setTextSize(18);
@@ -148,6 +154,9 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Toggle Bot\n"
+                + "Open Toggle, tap START on the panel, then start the game. Each time a switch appears it swipes the "
+                + "knob straight to the other end (one fast swipe, then on to the next one).\n\n"
                 + "Trampbox Bot\n"
                 + "Open Trampbox, tap START on the panel (top-left), then start the game. It puts a finger down and "
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "

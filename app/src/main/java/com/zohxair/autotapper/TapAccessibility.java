@@ -30,6 +30,21 @@ public class TapAccessibility extends AccessibilityService {
         } catch (RuntimeException e) { return false; }
     }
 
+    /** A straight swipe from (x0,y0) to (x1,y1) over ms. */
+    static boolean swipe(float x0, float y0, float x1, float y1, long ms) {
+        TapAccessibility svc = instance;
+        if (svc == null) return false;
+        try {
+            Path p = new Path();
+            p.moveTo(cx(x0), cy(y0));
+            p.lineTo(cx(x1), cy(y1));
+            GestureDescription g = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(10, ms)))
+                    .build();
+            return svc.dispatchGesture(g, null, null);
+        } catch (RuntimeException e) { return false; }
+    }
+
     /** Shorter presses register sooner in games that react when the finger lifts. */
     static boolean tap(float x, float y, long pressMs) {
         if (instance == null) return false;
