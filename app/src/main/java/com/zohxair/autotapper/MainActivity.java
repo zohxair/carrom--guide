@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button post = new Button(this);
+        post.setText("Start Postmark Pop Bot");
+        post.setTextSize(18);
+        post.setOnClickListener(v -> { mode = PostService.class; begin(); });
+        root.addView(post);
+
         Button toggle = new Button(this);
         toggle.setText("Start Toggle Bot");
         toggle.setTextSize(18);
@@ -154,6 +160,10 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Postmark Pop Bot\n"
+                + "Open Postmark Pop, tap START on the panel, then start the game. It watches the stamp and the "
+                + "envelopes, works out when the next seal will be under the stamp and taps exactly then (it times "
+                + "its own tap delay from when the stamp drops). Bombs are left alone.\n\n"
                 + "Toggle Bot\n"
                 + "Open Toggle, tap START on the panel, then start the game. Each time a switch appears it swipes the "
                 + "knob straight to the other end (one fast swipe, then on to the next one).\n\n"
