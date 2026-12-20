@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button swipeFast = new Button(this);
+        swipeFast.setText("Start Swipe Fast Bot");
+        swipeFast.setTextSize(18);
+        swipeFast.setOnClickListener(v -> { mode = SwipeService.class; begin(); });
+        root.addView(swipeFast);
+
         Button sword = new Button(this);
         sword.setText("Start Sword Balance Bot");
         sword.setTextSize(18);
@@ -178,6 +184,11 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Swipe Fast Bot\n"
+                + "Open Swipe Fast, tap START on the panel, then START in the game. It reads all 4 arrows every frame "
+                + "and swipes every box the right way, one quick swipe after another (lowest time bar first). Each box "
+                + "waits until its bar refills or its arrow changes before it's swiped again, so it never swipes an old "
+                + "arrow twice.\n\n"
                 + "Sword Balance Bot\n"
                 + "Open Sword Balance, tap START on the panel, then don't touch the screen. When the sword stands "
                 + "still it puts a finger on the tip and balances it like a broom on a hand: it measures the sword's "

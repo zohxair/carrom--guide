@@ -45,6 +45,22 @@ public class TapAccessibility extends AccessibilityService {
         } catch (RuntimeException e) { return false; }
     }
 
+    /** Several swipes in one gesture, one after another: swipe k starts at k·gapMs and lasts ms. */
+    static boolean swipeSeq(float[] x0, float[] y0, float[] x1, float[] y1, int n, long ms, long gapMs) {
+        TapAccessibility svc = instance;
+        if (svc == null || n <= 0) return false;
+        try {
+            GestureDescription.Builder b = new GestureDescription.Builder();
+            for (int k = 0; k < n && k < 10; k++) {
+                Path p = new Path();
+                p.moveTo(cx(x0[k]), cy(y0[k]));
+                p.lineTo(cx(x1[k]), cy(y1[k]));
+                b.addStroke(new GestureDescription.StrokeDescription(p, k * gapMs, Math.max(10, ms)));
+            }
+            return svc.dispatchGesture(b.build(), null, null);
+        } catch (RuntimeException e) { return false; }
+    }
+
     /** Shorter presses register sooner in games that react when the finger lifts. */
     static boolean tap(float x, float y, long pressMs) {
         if (instance == null) return false;
