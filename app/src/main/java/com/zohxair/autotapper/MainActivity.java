@@ -43,6 +43,18 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button arrow = new Button(this);
+        arrow.setText("Start Arrow Wall Bot");
+        arrow.setTextSize(18);
+        arrow.setOnClickListener(v -> { mode = ArrowService.class; begin(); });
+        root.addView(arrow);
+
+        Button gap = new Button(this);
+        gap.setText("Start Gap Drop Bot (ball through gaps)");
+        gap.setTextSize(18);
+        gap.setOnClickListener(v -> { mode = GapService.class; begin(); });
+        root.addView(gap);
+
         Button post = new Button(this);
         post.setText("Start Postmark Pop Bot");
         post.setTextSize(18);
@@ -160,6 +172,14 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Arrow Wall Bot\n"
+                + "Open Arrow Wall, tap START on the panel, then start. It keeps track of every arrow in the wall and "
+                + "shoots only into a free spot, packed next to the others so the wall fits as many as possible. The "
+                + "shot is timed to the millisecond and it corrects itself from where each arrow lands.\n\n"
+                + "Gap Drop Bot\n"
+                + "For the game where the ball rolls left/right and pairs of pink/blue ledges come up: it plans the "
+                + "turns over the next second and a half and taps only when turning now is what gets the ball "
+                + "through the next gaps.\n\n"
                 + "Postmark Pop Bot\n"
                 + "Open Postmark Pop, tap START on the panel, then start the game. It watches the stamp and the "
                 + "envelopes, works out when the next seal will be under the stamp and taps exactly then (it times "

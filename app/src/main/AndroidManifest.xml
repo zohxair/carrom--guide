@@ -37,6 +37,10 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".CarService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".ArrowService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <service android:name=".GapService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".PostService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".ToggleService" android:exported="false"
