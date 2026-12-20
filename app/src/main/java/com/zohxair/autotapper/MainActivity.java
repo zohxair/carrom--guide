@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button sword = new Button(this);
+        sword.setText("Start Sword Balance Bot");
+        sword.setTextSize(18);
+        sword.setOnClickListener(v -> { mode = SwordService.class; begin(); });
+        root.addView(sword);
+
         Button arrow = new Button(this);
         arrow.setText("Start Arrow Wall Bot");
         arrow.setTextSize(18);
@@ -172,6 +178,13 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Sword Balance Bot\n"
+                + "Open Sword Balance, tap START on the panel, then don't touch the screen. When the sword stands "
+                + "still it puts a finger on the tip and balances it like a broom on a hand: it measures the sword's "
+                + "lean every frame, predicts it ahead over the touch delay and slides the tip under it. It works out "
+                + "the wind's push as it hits and leans into it, reads the 'Wind in 3' arrows, and keeps the tip away "
+                + "from the screen edges. It learns your phone's touch delay as it plays. Saves Download/sword_debug_….zip "
+                + "when a game ends.\n\n"
                 + "Arrow Wall Bot\n"
                 + "Open Arrow Wall, tap START on the panel, then start. It keeps track of every arrow in the wall and "
                 + "shoots only into a free spot, packed next to the others so the wall fits as many as possible. The "
