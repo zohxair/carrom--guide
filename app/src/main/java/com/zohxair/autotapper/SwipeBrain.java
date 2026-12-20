@@ -18,7 +18,7 @@ public abstract class SwipeBrain {
     int w, h;
 
     static boolean DBG = false;
-    static boolean white(int c) { return (c >> 16 & 0xff) > 225 && (c >> 8 & 0xff) > 225 && (c & 0xff) > 225; }
+    static boolean white(int c) { return (c >> 16 & 0xff) > 215 && (c >> 8 & 0xff) > 215 && (c & 0xff) > 215; }
     static boolean boxCol(int c) {
         int r = c >> 16 & 0xff, g = c >> 8 & 0xff, b = c & 0xff;
         return r >= 125 && r <= 170 && g >= 50 && g <= 85 && b >= 170 && b <= 220;
@@ -26,7 +26,7 @@ public abstract class SwipeBrain {
 
     // layout
     boolean layout; final int[] bx0 = new int[4], bx1 = new int[4], by0 = new int[4], by1 = new int[4];
-    private int layoutAge = 999;
+    private int layoutAge = 999, lostFrames = 0;
     // per box
     final char[] dir = new char[4]; final float[] bar = new float[4]; final int[] whiteN = new int[4];
     final boolean[] locked = new boolean[4]; final char[] lockDir = new char[4]; final float[] lockBar = new float[4];
@@ -42,46 +42,71 @@ public abstract class SwipeBrain {
     final float[] sx0 = new float[4], sy0 = new float[4], sx1 = new float[4], sy1 = new float[4];
     int nSwipe = 0;
 
-    void reset() { for (int i = 0; i < 4; i++) locked[i] = false; busyUntil = 0; layoutAge = 999; swipes = 0; misses = 0; }
+    void reset() { for (int i = 0; i < 4; i++) locked[i] = false; busyUntil = 0; layoutAge = 999; layout = false; swipes = 0; misses = 0; }
 
     // ---------- seeing ----------
-    /** Two runs of box-coloured columns and two of rows = the grid. */
+    // Box colours differ from phone to phone (colour modes), so the grid is found from the 4 white arrows instead:
+    // four arrow-sized white blobs in a 2×2 rectangle; each box is centred on its arrow (box ≈ 0.93 × the spacing
+    // wide, 0.89 × tall in the recording) and its time bar sits just under it.
+    final float[] acx = new float[4], acy = new float[4];
+    float pitchX, pitchY;
+    private boolean[] grid; private int[] stack;
+    private final float[] blX = new float[64], blY = new float[64]; private int nBl;
+
     private boolean findLayout() {
-        int y0 = (int) (0.25f * h), y1 = (int) (0.97f * h);
-        int[] col = new int[w], row = new int[h];
-        for (int y = y0; y < y1; y += 2) for (int x = 0; x < w; x += 2) if (boxCol(px(x, y))) { col[x]++; row[y]++; }
-        int[] cr = runs(col, 0, w, 2, (int) (0.12f * (y1 - y0) / 2));
-        int[] rr = runs(row, y0, y1, 2, (int) (0.12f * w / 2));
-        if (cr == null || rr == null) return false;
-        int bw = cr[1] - cr[0], bh = rr[1] - rr[0];
-        if (bw < 0.25f * w || bh < 0.10f * h || Math.abs((cr[3] - cr[2]) - bw) > 0.08f * w || Math.abs((rr[3] - rr[2]) - bh) > 0.05f * h) return false;
-        for (int r = 0; r < 2; r++) for (int c = 0; c < 2; c++) {
-            int i = r * 2 + c;
-            bx0[i] = cr[2 * c]; bx1[i] = cr[2 * c + 1]; by0[i] = rr[2 * r]; by1[i] = rr[2 * r + 1];
+        int gw = w / 2, gh = h / 2;
+        if (grid == null || grid.length != gw * gh) { grid = new boolean[gw * gh]; stack = new int[gw * gh]; }
+        int y0 = (int) (0.18f * gh), y1 = gh - 2;
+        for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) grid[gy * gw + gx] = gy >= y0 && gy < y1 && white(px(gx * 2, gy * 2));
+        nBl = 0;
+        float minS = 0.045f * gw, maxS = 0.20f * gw;
+        for (int st = 0; st < gw * gh && nBl < 64; st++) {
+            if (!grid[st]) continue;
+            int sp = 0; stack[sp++] = st; grid[st] = false;
+            int n = 0, ax = gw, bx = -1, ay = gh, by = -1; long sx = 0, sy = 0;
+            while (sp > 0) {
+                int q = stack[--sp], qx = q % gw, qy = q / gw;
+                n++; sx += qx; sy += qy;
+                if (qx < ax) ax = qx; if (qx > bx) bx = qx; if (qy < ay) ay = qy; if (qy > by) by = qy;
+                if (qx > 0 && grid[q - 1]) { grid[q - 1] = false; stack[sp++] = q - 1; }
+                if (qx < gw - 1 && grid[q + 1]) { grid[q + 1] = false; stack[sp++] = q + 1; }
+                if (qy > 0 && grid[q - gw]) { grid[q - gw] = false; stack[sp++] = q - gw; }
+                if (qy < gh - 1 && grid[q + gw]) { grid[q + gw] = false; stack[sp++] = q + gw; }
+            }
+            int bw = bx - ax + 1, bh = by - ay + 1;
+            if (bw < minS || bh < minS || bw > maxS || bh > maxS) continue;
+            float asp = bw / (float) bh, fill = n / (float) (bw * bh);
+            if (asp < 0.7f || asp > 1.43f || fill < 0.2f || fill > 0.75f) continue;
+            blX[nBl] = (ax + bx + 1) * 1f; blY[nBl] = (ay + by + 1) * 1f; nBl++;    // centre in capture px
+        }
+        // four blobs at the corners of a rectangle, spacing ≈ 0.3–0.6 of the width, about as tall as wide
+        float tol = 0.035f * w, bestErr = Float.MAX_VALUE; int[] best = null;
+        for (int i = 0; i < nBl; i++) for (int j = 0; j < nBl; j++) {
+            if (j == i) continue;
+            float dx = blX[j] - blX[i];
+            if (Math.abs(blY[j] - blY[i]) > tol || dx < 0.30f * w || dx > 0.62f * w) continue;      // i top-left, j top-right
+            for (int k = 0; k < nBl; k++) {
+                if (k == i || k == j) continue;
+                float dy = blY[k] - blY[i];
+                if (Math.abs(blX[k] - blX[i]) > tol || dy < 0.75f * dx || dy > 1.3f * dx) continue;  // k bottom-left
+                for (int l = 0; l < nBl; l++) {
+                    if (l == i || l == j || l == k) continue;
+                    float e = Math.abs(blX[l] - blX[j]) + Math.abs(blY[l] - blY[k]);
+                    if (e > 2 * tol) continue;
+                    if (e < bestErr) { bestErr = e; best = new int[]{i, j, k, l}; }
+                }
+            }
+        }
+        if (best == null) return false;
+        for (int q = 0; q < 4; q++) { acx[q] = blX[best[q]]; acy[q] = blY[best[q]]; }
+        pitchX = ((acx[1] - acx[0]) + (acx[3] - acx[2])) * 0.5f;
+        pitchY = ((acy[2] - acy[0]) + (acy[3] - acy[1])) * 0.5f;
+        for (int q = 0; q < 4; q++) {
+            bx0[q] = Math.round(acx[q] - 0.466f * pitchX); bx1[q] = Math.round(acx[q] + 0.466f * pitchX);
+            by0[q] = Math.round(acy[q] - 0.44f * pitchY); by1[q] = Math.round(acy[q] + 0.44f * pitchY);
+            bx0[q] = Math.max(0, bx0[q]); bx1[q] = Math.min(w - 1, bx1[q]); by0[q] = Math.max(0, by0[q]); by1[q] = Math.min(h - 1, by1[q]);
         }
         return true;
-    }
-    /** The two longest runs of indices whose count is ≥ min (gaps of a few px allowed), in order. */
-    private static int[] runs(int[] a, int from, int to, int step, int min) {
-        int[] best = new int[4]; int nb = 0;
-        int[] all = new int[40]; int na = 0;
-        int s = -1, last = -1;
-        for (int i = from; i < to; i += step) {
-            if (a[i] >= min) { if (s < 0) s = i; last = i; }
-            else if (s >= 0 && i - last > 8) { if (na < 40) { all[na++] = s; all[na++] = last + step; } s = -1; }
-        }
-        if (s >= 0 && na < 40) { all[na++] = s; all[na++] = last + step; }
-        // two longest
-        int i1 = -1, i2 = -1;
-        for (int k = 0; k < na; k += 2) {
-            int len = all[k + 1] - all[k];
-            if (i1 < 0 || len > all[i1 + 1] - all[i1]) { i2 = i1; i1 = k; }
-            else if (i2 < 0 || len > all[i2 + 1] - all[i2]) i2 = k;
-        }
-        if (i1 < 0 || i2 < 0) return null;
-        int a1 = Math.min(i1, i2), a2 = Math.max(i1, i2);
-        best[0] = all[a1]; best[1] = all[a1 + 1]; best[2] = all[a2]; best[3] = all[a2 + 1];
-        return best;
     }
 
     /** Arrow direction in box i: 'U','D','L','R', '.' (none / faded). */
@@ -116,35 +141,35 @@ public abstract class SwipeBrain {
         return n;
     }
 
-    /** Time left in box i's bar (0..1 of the bar's length), or -1. */
+    /** Time left in box i's bar (share of the box width still coloured cyan / orange / red), or -1. */
     private float readBar(int i) {
-        int x0 = bx0[i] + 4, x1 = bx1[i] - 4;
-        float best = -1; int bestTot = 0;
-        for (int y = by1[i] - 4; y < Math.min(h, by1[i] + 16); y++) {
-            int rem = 0, dark = 0;
+        int x0 = bx0[i] + 2, x1 = bx1[i] - 2;
+        int best = 0;
+        int ya = by1[i] - (int) (0.03f * pitchY), yb = Math.min(h, by1[i] + (int) (0.10f * pitchY));
+        for (int y = ya; y < yb; y++) {
+            int rem = 0;
             for (int x = x0; x < x1; x++) {
                 int c = px(x, y), r = c >> 16 & 0xff, g = c >> 8 & 0xff, b = c & 0xff;
-                if (g > 90 || r > 180) rem++;
-                else if (r < 108 && g < 60 && b > 105 && b < 150) dark++;
+                if ((g > 110 && r < 110 && b > 150) || (r > 190 && b < 100 && g < 190)) rem++;
             }
-            int tot = rem + dark;
-            if (tot > bestTot) { bestTot = tot; best = rem / (float) Math.max(1, x1 - x0); }
+            if (rem > best) best = rem;
         }
-        return bestTot > 0.3f * (x1 - x0) ? best : -1;
+        return best < 2 ? -1 : best / (float) (x1 - x0);
     }
 
     // ---------- deciding ----------
     /** One frame at time t (s). Returns true if a gesture of nSwipe strokes is ready in sx0.. (capture px). */
     boolean onFrame(double t) {
         nSwipe = 0;
-        if (!layout || ++layoutAge > 60) {
+        if (!layout || ++layoutAge > 45) {
             boolean ok = findLayout();
-            if (ok) { layout = true; layoutAge = 0; }
-            else if (!layout || layoutAge > 90) { layout = false; state = "no boxes"; return false; }
+            if (ok) { if (!layout) log(String.format(Locale.US, "%.2f grid found: arrows at %.0f,%.0f  spacing %.0f x %.0f", t, acx[0], acy[0], pitchX, pitchY)); layout = true; layoutAge = 0; }
+            else if (!layout) { state = "looking for the 4 arrows… (" + nBl + " arrow-like shapes)"; return false; }
         }
         int seen = 0;
-        for (int i = 0; i < 4; i++) { dir[i] = readArrow(i); bar[i] = readBar(i); if (dir[i] != '.' || bar[i] >= 0) seen++; }
-        if (seen < 3) { layoutAge = 999; state = "no boxes"; return false; }
+        for (int i = 0; i < 4; i++) { dir[i] = readArrow(i); bar[i] = readBar(i); if (dir[i] != '.') seen++; }
+        if (seen < 2) { if (++lostFrames > 20) { layout = false; lostFrames = 0; } state = "boxes lost"; return false; }
+        lostFrames = 0;
         lastSeen = t;
         // unlock boxes whose swipe has landed (bar jumped up / new arrow) or timed out
         for (int i = 0; i < 4; i++) {

@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class SwipeService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.7";
+    private static final String VERSION = "15.8";
 
     private WindowManager wm;
     private float density;
