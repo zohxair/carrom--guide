@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button anchors = new Button(this);
+        anchors.setText("Start Anchors Bot");
+        anchors.setTextSize(18);
+        anchors.setOnClickListener(v -> { mode = AnchorService.class; begin(); });
+        root.addView(anchors);
+
         Button drift = new Button(this);
         drift.setText("Start Drift Bot");
         drift.setTextSize(18);
@@ -190,6 +196,11 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Anchors Bot\n"
+                + "Open Anchors, tap START on the panel, then start the game. It holds as soon as the ball rolls into a red "
+                + "zone with the anchor still ahead, and lets go the moment the swing points the ball straight down the next "
+                + "stretch (a little early, to cover your phone's delay). It checks the direction the ball actually leaves "
+                + "in after every corner and fixes that delay by itself. Saves Download/anchors_debug_….zip when a run ends.\n\n"
                 + "Drift Bot\n"
                 + "Open Drift, tap START on the panel, then Start in the game (it taps \"Tap to drift\" by itself). "
                 + "Every frame it measures how much road is left ahead of the car. It holds to drift right when the "
