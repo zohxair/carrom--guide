@@ -254,7 +254,7 @@ public class SwipeService extends Service {
             if (running) { resetReq = true; status.setText("v" + VERSION + " · watching…"); }
             else {
                 if (TapAccessibility.isHeld()) TapAccessibility.release();
-                status.setText("Stopped · saved Download/dangerwall_debug zip"); saveRecording("stopped");
+                status.setText("Stopped · saved Download/swipefast_debug zip"); saveRecording("stopped");
             }
         });
         close.setOnClickListener(v -> { if (running) saveRecording("closed"); running = false; if (TapAccessibility.isHeld()) TapAccessibility.release(); stopSelf(); });

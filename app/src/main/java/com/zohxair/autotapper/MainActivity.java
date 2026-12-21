@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button drift = new Button(this);
+        drift.setText("Start Drift Bot");
+        drift.setTextSize(18);
+        drift.setOnClickListener(v -> { mode = DriftService.class; begin(); });
+        root.addView(drift);
+
         Button swipeFast = new Button(this);
         swipeFast.setText("Start Swipe Fast Bot");
         swipeFast.setTextSize(18);
@@ -184,6 +190,12 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Drift Bot\n"
+                + "Open Drift, tap START on the panel, then Start in the game (it taps \"Tap to drift\" by itself). "
+                + "Every frame it measures how much road is left ahead of the car. It holds to drift right when the "
+                + "road is about to run out and the right turn is open, and lets go when the drift stretch runs out. "
+                + "After every turn it checks where the car ended up across the road and shifts its timing, so it "
+                + "tunes itself to your phone over the first few corners. Saves Download/drift_debug_….zip when a run ends.\n\n"
                 + "Swipe Fast Bot\n"
                 + "Open Swipe Fast, tap START on the panel, then START in the game. It reads all 4 arrows every frame "
                 + "and swipes every box the right way, one quick swipe after another (lowest time bar first). Each box "
