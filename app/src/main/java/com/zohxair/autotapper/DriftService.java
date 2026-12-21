@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class DriftService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.9";
+    private static final String VERSION = "15.10";
 
     private WindowManager wm;
     private float density;
@@ -83,7 +83,7 @@ public class DriftService extends Service {
         realW = m.widthPixels; realH = m.heightPixels;
         capW = realW / SCALE; capH = realH / SCALE;
         brain.w = capW; brain.h = capH;
-        brain.leadA = prefs.getFloat("leadA", brain.leadA); brain.leadB = prefs.getFloat("leadB", brain.leadB);
+        brain.lat = prefs.getFloat("lat", brain.lat);
         holdX = realW * 0.5f; holdY = realH * 0.8f;
         tapX = realW * 0.5f; tapY = realH * 0.62f;           // anywhere on the field jumps
         buildPanel();
@@ -159,9 +159,9 @@ public class DriftService extends Service {
     private void gameOver(long ms) {
         playing = false;
         final int turns = brain.turns;
-        brain.log(ms + " GAME OVER after " + turns + " turns · leads " + Math.round(brain.leadA) + "/" + Math.round(brain.leadB));
+        brain.log(ms + " GAME OVER after " + turns + " turns · base " + Math.round(brain.baseA) + "/" + Math.round(brain.baseB) + " lag " + Math.round(brain.lat * 1000) + "ms");
         if (TapAccessibility.isHeld()) TapAccessibility.release();
-        prefs.edit().putFloat("leadA", brain.leadA).putFloat("leadB", brain.leadB).apply();
+        if (brain.latN >= 3) prefs.edit().putFloat("lat", brain.lat).apply();
         saveRecording("game over");
         brain.reset();
         final String m = "Game over · " + turns + " turns (debug zip saved)";

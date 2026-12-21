@@ -12,8 +12,9 @@ import java.util.Locale;
  * once the road back up-left (A) was clear.
  *
  * Each frame: road = grey-ish pixels (the car itself counts as road). Rays from the car along A and B measure how
- * much road is left. Press when A runs out (≤ leadA) and B is open; release when B runs out (≤ leadB) and A is open.
- * Both leads are learned from where the car ends up across the road after each turn.
+ * much road is left. Press when A runs out and B is open; release when B runs out and A is open. The switch points
+ * are the recorded turn-start points plus the phone's own delay (measured from when the car body starts to swing),
+ * nudged gently by where the car ends up across the road after each turn.
  */
 public abstract class DriftBrain {
     abstract int px(int x, int y);
@@ -23,15 +24,22 @@ public abstract class DriftBrain {
     float ax = (float) Math.cos(Math.toRadians(224)), ay = (float) Math.sin(Math.toRadians(224));
     float bx = (float) Math.cos(Math.toRadians(-20)), by = (float) Math.sin(Math.toRadians(-20));
 
-    float leadA = 170;      // press when this much road is left along A (px, 540-wide scale)
-    float leadB = 170;      // release when this much road is left along B (and A is clear)
+    // Where the car should START turning (px of road left, 540-wide scale). From the recording: turns that began
+    // with ~125–140 px left on A and ~200 px left on B landed the car in the middle of the next stretch.
+    static final float BASE_A = 135, BASE_B = 200, V = 240;
+    float baseA = BASE_A, baseB = BASE_B;
+    // the phone's delay from our decision to the car actually starting to turn (measured from the car sprite)
+    float lat = 0.08f; double latT0 = -1; float latAng0; int latN;
+    float leadA() { return baseA + V * lat; }
+    float leadB() { return baseB + V * lat; }
     static final float OPEN = 160, EMERG = 40;
 
-    float halfW = 105;    // half road width across the car (learned)
+    float halfWA = 110, halfWB = 120;    // half road width across the car on each kind of stretch (learned)
+    float ang;            // car body axis, degrees 0..180 (≈44 on A stretches, ≈160 on B)
     boolean seen, held; float cx, cy; int carN;
     float dA, dB; double lastSwitch = -9, startT = -1; int turns;
     // learning: check where the car sits across the road a while after each switch
-    double checkAt = -1; boolean checkAfterPress;
+    double checkAt = -1; boolean checkAfterPress; final float[] eS = new float[64]; int nE;
     String state = ""; static boolean DEBUG = false;
     final StringBuilder log = new StringBuilder();
     void log(String m) { if (log.length() > 60000) log.delete(0, 20000); log.append(m).append('\n'); }
@@ -48,12 +56,14 @@ public abstract class DriftBrain {
 
     /** Finds the car (red blob below the scoreboard). */
     boolean findCar() {
-        long sx = 0, sy = 0; int n = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+        long sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0; int n = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
         int ya = (int) (0.35f * h), yb = (int) (0.9f * h);
-        for (int y = ya; y < yb; y += 2) for (int x = 0; x < w; x += 2) if (red(px(x, y))) { n++; sx += x; sy += y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        for (int y = ya; y < yb; y += 2) for (int x = 0; x < w; x += 2) if (red(px(x, y))) { n++; sx += x; sy += y; sxx += (long) x * x; syy += (long) y * y; sxy += (long) x * y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
         carN = n;
         if (n < 60 * sc() * sc()) return false;
         cx = sx / (float) n; cy = sy / (float) n;
+        double mxx = sxx / (double) n - cx * cx, myy = syy / (double) n - cy * cy, mxy = sxy / (double) n - cx * cy;
+        ang = (float) Math.toDegrees(0.5 * Math.atan2(2 * mxy, mxx - myy)); if (ang < 0) ang += 180;
         int pad = Math.round(14 * sc());
         carBox[0] = x0 - pad; carBox[1] = y0 - pad; carBox[2] = x1 + pad; carBox[3] = y1 + pad;
         return true;
@@ -77,7 +87,7 @@ public abstract class DriftBrain {
         float ox = onB ? ty : -ty, oy = onB ? -tx : tx;
         float toOuter = ray(cx, cy, ox, oy, 300);
         if (toOuter >= 300) return Float.NaN;
-        return halfW - toOuter;
+        return (onB ? halfWB : halfWA) - toOuter;
     }
 
     /** Learns the road width across the car while it runs straight down the middle of a long stretch. */
@@ -86,7 +96,7 @@ public abstract class DriftBrain {
         if (ray(cx, cy, tx, ty, 200) < 160 || ray(cx, cy, -tx, -ty, 200) < 160) return;
         float l = ray(cx, cy, ty, -tx, 300), r = ray(cx, cy, -ty, tx, 300);
         if (l >= 300 || r >= 300 || l + r < 100 || l + r > 400) return;
-        halfW += 0.05f * ((l + r) / 2 - halfW);
+        if (onB) halfWB += 0.05f * ((l + r) / 2 - halfWB); else halfWA += 0.05f * ((l + r) / 2 - halfWA);
     }
 
     /** One frame. Returns +1 to press, −1 to release, 0 nothing. */
@@ -98,27 +108,39 @@ public abstract class DriftBrain {
         int act = 0;
         if (t - lastSwitch > 0.7) learnWidth(held);
         if (checkAt > 0 && t >= checkAt) {
-            checkAt = -1;
             float e = outerOffset(checkAfterPress);
-            if (DEBUG) log(String.format(Locale.US, "%.2f chk %s e=%.0f held=%b", t, checkAfterPress ? "press" : "release", e, held));
-            if (!Float.isNaN(e) && Math.abs(e) < 70) {
-                if (checkAfterPress) leadA = Math.max(80, Math.min(260, leadA + 0.5f * e));
-                else leadB = Math.max(80, Math.min(260, leadB + 0.5f * e));
-                log(String.format(Locale.US, "%.2f after %s offset %+.0f → leadA %.0f leadB %.0f", t, checkAfterPress ? "press" : "release", e, leadA, leadB));
+            if (!Float.isNaN(e) && Math.abs(e) < 60 && nE < eS.length) eS[nE++] = e;
+            if (t >= checkAt + 0.3) {
+                checkAt = -1;
+                if (nE >= 4) {
+                    java.util.Arrays.sort(eS, 0, nE); float m = eS[nE / 2];
+                    if (checkAfterPress) baseA = Math.max(BASE_A - 45, Math.min(BASE_A + 60, baseA + 0.25f * m));
+                    else baseB = Math.max(BASE_B - 50, Math.min(BASE_B + 60, baseB + 0.25f * m));
+                    log(String.format(Locale.US, "%.2f after %s offset %+.0f (n%d) → base %.0f/%.0f lat %.0fms", t, checkAfterPress ? "press" : "release", m, nE, baseA, baseB, lat * 1000));
+                }
             }
+        }
+        // delay measurement: how long after our switch the car body starts to swing
+        if (latT0 > 0) {
+            float d = Math.abs(ang - latAng0); if (d > 90) d = 180 - d;
+            if (d > 8) {
+                float sample = (float) (t - latT0) - 0.012f;
+                if (sample > 0.01f && sample < 0.35f) { lat += (latN < 3 ? 0.4f : 0.15f) * (sample - lat); latN++; }
+                latT0 = -1;
+            } else if (t - latT0 > 0.4) latT0 = -1;
         }
         boolean canSwitch = t - lastSwitch > 0.22;
         if (!held) {
-            if (canSwitch && ((dA <= leadA && dB >= OPEN) || dA <= EMERG)) act = 1;
+            if (canSwitch && ((dA <= leadA() && dB >= OPEN) || dA <= EMERG)) act = 1;
         } else {
-            if (canSwitch && ((dB <= leadB && dA >= OPEN) || dB <= EMERG)) act = -1;
+            if (canSwitch && ((dB <= leadB() && dA >= OPEN) || dB <= EMERG)) act = -1;
         }
         if (act != 0) {
             held = act > 0; lastSwitch = t; turns++;
-            checkAt = t + 0.6; checkAfterPress = held;
+            checkAt = t + 0.5; checkAfterPress = held; nE = 0; latT0 = t; latAng0 = ang;
             log(String.format(Locale.US, "%.2f %s dA %.0f dB %.0f", t, held ? "PRESS" : "RELEASE", dA, dB));
         }
-        state = String.format(Locale.US, "%s  A %.0f  B %.0f  lead %.0f/%.0f  turns %d", held ? "drift" : "straight", dA, dB, leadA, leadB, turns);
+        state = String.format(Locale.US, "%s  A %.0f  B %.0f  lead %.0f/%.0f  lag %.0fms  turns %d", held ? "drift" : "straight", dA, dB, leadA(), leadB(), lat * 1000, turns);
         return act;
     }
 
@@ -142,5 +164,5 @@ public abstract class DriftBrain {
         return cnt > 40 * sc() * sc();
     }
 
-    void reset() { held = false; lastSwitch = -9; checkAt = -1; startT = -1; turns = 0; }
+    void reset() { held = false; lastSwitch = -9; checkAt = -1; latT0 = -1; startT = -1; turns = 0; }
 }
