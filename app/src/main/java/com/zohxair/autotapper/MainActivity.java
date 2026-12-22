@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button ramp = new Button(this);
+        ramp.setText("Start Ramp Roll Bot");
+        ramp.setTextSize(18);
+        ramp.setOnClickListener(v -> { mode = RampService.class; begin(); });
+        root.addView(ramp);
+
         Button anchors = new Button(this);
         anchors.setText("Start Anchors Bot");
         anchors.setTextSize(18);
@@ -196,6 +202,12 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Ramp Roll Bot\n"
+                + "Open Ramp Roll, tap START on the panel, then start the round and keep your hands off the screen. It touches "
+                + "\"Steer the car over the ramps\" by itself, tests how strongly the car follows a drag in the first second, and "
+                + "then redraws the road as a map every frame and drags the car along the safest path. It takes a ramp only when "
+                + "there is no road left to drive on. Use the practice round first. When a run ends the panel says why and saves "
+                + "Download/ramp_debug_….zip.\n\n"
                 + "Anchors Bot\n"
                 + "Open Anchors, tap START on the panel, then start the game. It holds as soon as the ball rolls into a red "
                 + "zone with the anchor still ahead, and lets go the moment the swing points the ball straight down the next "
