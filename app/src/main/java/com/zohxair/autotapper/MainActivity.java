@@ -277,7 +277,7 @@ public class MainActivity extends Activity {
                 + "Orbit Bot\n"
                 + "Open the orbit game (tap to switch orbits), tap START on the panel, then start the round. "
                 + "It plans a safe route past every red arc it can see and switches rings at the right time. "
-                + "It measures your phone's tap delay and switch time by itself.\n\n"
+                + "It measures your phone's tap delay and switch time by itself. Saves Download/orbit_debug_….zip when a run ends.\n\n"
                 + "Tower Stack Bot\n"
                 + "Open Tower Stack, tap START on the panel, then start the round. The panel stays at the "
                 + "bottom-left, out of the blocks' way. It drops each block as it slides down over the tower, "
