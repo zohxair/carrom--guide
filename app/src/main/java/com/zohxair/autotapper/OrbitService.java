@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class OrbitService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.12";
+    private static final String VERSION = "15.13";
 
     private WindowManager wm;
     private float density;
@@ -75,7 +75,7 @@ public class OrbitService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
-        prefs = getSharedPreferences("orbit2", MODE_PRIVATE);
+        prefs = getSharedPreferences("orbit3", MODE_PRIVATE);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
@@ -83,7 +83,7 @@ public class OrbitService extends Service {
         realW = m.widthPixels; realH = m.heightPixels;
         capW = realW / SCALE; capH = realH / SCALE;
         brain.w = capW; brain.h = capH; brain.layout();
-        brain.lat = prefs.getFloat("lat", brain.lat); brain.tsw = prefs.getFloat("tsw", brain.tsw);
+        brain.lat = Math.max(0.02f, Math.min(0.12f, prefs.getFloat("lat", brain.lat))); brain.tsw = prefs.getFloat("tsw", brain.tsw);
         tapX = realW * 0.5f; tapY = realH * 0.93f;
         buildPanel();
 
@@ -124,10 +124,13 @@ public class OrbitService extends Service {
             Image.Plane plane = img.getPlanes()[0];
             ByteBuffer buf = plane.getBuffer();
             buf.rewind();
-            int n = buf.remaining();
+            int n = buf.remaining(), rs = plane.getRowStride();
             if (px == null || px.length < n) px = new byte[n];
-            buf.get(px, 0, n);
-            brain.px = px; brain.rs = plane.getRowStride(); brain.ps = plane.getPixelStride();
+            boolean rec = (frameNo++ & 1) == 0;
+            // decide first on just the ring area; copy the rest only for the recorder
+            int y0 = Math.min(n, (int) (capH * 0.28f) * rs), y1 = Math.min(n, (int) (capH * 0.97f) * rs);
+            buf.position(y0); buf.get(px, y0, y1 - y0);
+            brain.px = px; brain.rs = rs; brain.ps = plane.getPixelStride();
             long now = System.nanoTime();
             long ft = img.getTimestamp();
             if (ft <= 0 || Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;
@@ -138,28 +141,34 @@ public class OrbitService extends Service {
             if (brain.onFrame(tn) && !TapAccessibility.tap(tapX, tapY)) main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
             if (brain.haveBall) { lastBall = tn; if (brain.taps > 0) playing = true; }
             else if (playing && tn - lastBall > 1.0) gameOver(ms);
+            // after a run, its result stays on the panel until the ball of the next run shows up
+            if (brain.haveBall) lastResult = null;
             if (SystemClock.uptimeMillis() - lastUi >= 150)
-                post(String.format(Locale.US, "%s · %.0f°/s · taps %d · delay %.0fms · switch %.0fms", brain.state, brain.omega, brain.taps, brain.lat * 1000, brain.tsw * 1000));
-            if ((frameNo++ & 1) == 0) record(ft);
+                post(lastResult != null ? lastResult : String.format(Locale.US, "v%s · %s · %.0f°/s · switches %d · delay %.0fms", VERSION, brain.state, Math.abs(brain.omega), brain.taps, brain.lat * 1000));
+            if (rec) {
+                buf.position(0); buf.get(px, 0, y0);
+                if (y1 < n) { buf.position(y1); buf.get(px, y1, n - y1); }
+                record(ft);
+            }
         } finally {
             img.close();
         }
     }
 
 
-    private boolean playing = false; private double lastBall = 0;
+    private boolean playing = false; private double lastBall = 0; private String lastResult;
 
     private void gameOver(long ms) {
         playing = false;
-        final int turns = brain.taps;
+        final int turns = brain.taps; final String why = brain.obit.isEmpty() ? "not sure" : brain.obit;
         brain.log(ms + " GAME OVER after " + turns + " switches · delay " + Math.round(brain.lat * 1000) + "ms");
 
         if (brain.latN >= 3) prefs.edit().putFloat("lat", brain.lat).putFloat("tsw", brain.tsw).apply();
         saveRecording("game over");
         brain.reset();
-        final String m = "Game over · " + turns + " switches (debug zip saved)";
+        lastResult = "v" + VERSION + " · Game over after " + turns + " switches\nWhy: " + why + "\n(details saved in Download/orbit_debug)";
+        final String m = lastResult;
         main.post(() -> status.setText(m));
-        lastUi = SystemClock.uptimeMillis() + 3000;
     }
 
     private long lastUi = 0;
