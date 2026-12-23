@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class RampService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.14";
+    private static final String VERSION = "15.15";
 
     private WindowManager wm;
     private float density;
@@ -181,13 +181,14 @@ public class RampService extends Service {
     // last seconds of what the bot saw and wanted, for the debug zip
     private static final int TN = 420; private final float[][] tele = new float[TN][]; private int teleN = 0;
     private void note(double t, int act) {
-        float[] f = tele[teleN % TN]; if (f == null) f = tele[teleN % TN] = new float[16]; teleN++;
+        float[] f = tele[teleN % TN]; if (f == null) f = tele[teleN % TN] = new float[24]; teleN++;
         f[0] = (float) (t - brain.startT); f[1] = brain.W; f[2] = brain.target; f[3] = brain.settle; f[4] = brain.ahead; f[5] = brain.fingerX; f[6] = brain.phase; f[7] = brain.speed;
         f[8] = brain.planCost; f[9] = brain.freeAhead; f[10] = brain.ramps; f[11] = brain.Zc; f[12] = brain.yh; f[13] = brain.carBottom; f[14] = act; f[15] = (float) brain.odo;
+        f[16] = !brain.real ? 0 : brain.byWheels ? 1 : 2; f[17] = brain.seenW; f[18] = brain.lag; f[19] = brain.tau; f[20] = brain.ramps > 0 ? brain.rA[0] + brain.Xc : 9; f[21] = brain.ramps > 0 ? brain.rZ[0] : 0; f[22] = brain.carWide / Math.max(1, brain.K); f[23] = brain.unc;
     }
     private String teleText() {
-        StringBuilder b = new StringBuilder("\nt, place, want, settle, soon, finger, phase, speed, cost, free, ramps, Zc, horizon, wheels, action, odo\n");
-        for (int i = Math.max(0, teleN - TN); i < teleN; i++) { float[] f = tele[i % TN]; for (int k = 0; k < f.length; k++) b.append(k > 0 ? "," : "").append(String.format(Locale.US, k == 5 || k > 11 && k < 15 || k == 6 || k == 10 ? "%.0f" : "%.3f", f[k])); b.append('\n'); }
+        StringBuilder b = new StringBuilder("\nt, place, want, settle, soon, finger, phase, speed, cost, free, ramps, Zc, horizon, wheels, action, odo, seen, seenPlace, delay, smoothing, rampLeft, rampAhead, size, unsure\n");
+        for (int i = Math.max(0, teleN - TN); i < teleN; i++) { float[] f = tele[i % TN]; for (int k = 0; k < f.length; k++) b.append(k > 0 ? "," : "").append(String.format(Locale.US, k == 5 || k > 11 && k < 15 || k == 6 || k == 10 || k == 16 ? "%.0f" : "%.3f", f[k])); b.append('\n'); }
         return b.toString();
     }
 
