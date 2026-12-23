@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class DangerService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.2";
+    private static final String VERSION = "15.18";
 
     private WindowManager wm;
     private float density;
@@ -55,14 +55,8 @@ public class DangerService extends Service {
     private int realW, realH, capW, capH;
     private float tapX, tapY;
     private volatile boolean running = false, resetReq = false;
-    static class Brain extends DangerBrain {
-        byte[] px; int rs, ps;
-        @Override int px(int x, int y) { int o = y * rs + x * ps; return ((px[o] & 0xff) << 16) | ((px[o + 1] & 0xff) << 8) | (px[o + 2] & 0xff); }
-    }
-    private final Brain brain = new Brain();
-    private long lastDispatch = 0;
+    private final DangerBrain brain = new DangerBrain(); private float msFrame;         // how long one picture takes to work through
     private byte[] px;
-    private long cubeGone = 0;
 
     // flight recorder
     private static final int REC = 150, RS = 3;
@@ -78,8 +72,7 @@ public class DangerService extends Service {
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
         prefs = getSharedPreferences("danger", MODE_PRIVATE);
-        brain.gUp = prefs.getFloat("gUp", brain.gUp); brain.gDown = prefs.getFloat("gDown", brain.gDown);
-        brain.jumpV = prefs.getFloat("jumpV", brain.jumpV); brain.lat = prefs.getFloat("lat", brain.lat);
+        brain.lat = prefs.getFloat("delay2", brain.lat); brain.kg = prefs.getFloat("gravity2", brain.kg); brain.jump = prefs.getFloat("jump2", brain.jump);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
@@ -87,7 +80,7 @@ public class DangerService extends Service {
         realW = m.widthPixels; realH = m.heightPixels;
         capW = realW / SCALE; capH = realH / SCALE;
         brain.w = capW; brain.h = capH;
-        tapX = realW * 0.5f; tapY = realH * 0.62f;           // anywhere on the field jumps
+        tapX = realW * 0.5f; tapY = realH * 0.74f;           // anywhere on the field jumps; here there's no button on the result page
         buildPanel();
 
         MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -123,49 +116,68 @@ public class DangerService extends Service {
         if (img == null) return;
         try {
             if (!running) return;
-            if (resetReq) { resetReq = false; brain.reset(); cubeGone = 0; lastDispatch = 0; }
+            if (resetReq) { resetReq = false; brain.reset(); playing = false; teleN = 0; pauseUntil = 0; }
             Image.Plane plane = img.getPlanes()[0];
             ByteBuffer buf = plane.getBuffer();
             buf.rewind();
-            int n = buf.remaining();
+            int n = buf.remaining(), rs = plane.getRowStride();
             if (px == null || px.length < n) px = new byte[n];
-            buf.get(px, 0, n);
-            brain.px = px; brain.rs = plane.getRowStride(); brain.ps = plane.getPixelStride();
+            boolean rec = (frameNo++ & 1) == 0;
+            // decide first on just the rows the bot reads; copy the rest only for the recorder
+            int y0 = Math.min(n, (int) (capH * 0.09f) * rs);
+            buf.position(y0); buf.get(px, y0, n - y0);
+            brain.buf = px; brain.rs = rs; brain.ps = plane.getPixelStride();
             long now = System.nanoTime();
             long ft = img.getTimestamp();
             if (ft <= 0 || Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;
             if (recStart == 0) recStart = ft;
-            long ms = (ft - recStart) / 1_000_000L;
+            double tn = ft / 1e9;
 
-            boolean tap = brain.onFrame(ft / 1e9, now / 1e9);
-            if (tap) {
-                boolean ok = TapAccessibility.tap(tapX, tapY, 20);
-                if (!ok) main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
-                else brain.log(String.format(Locale.US, "%d tap · %s", ms, brain.state));
-            }
-            if (!brain.seen) {
-                if (cubeGone == 0) cubeGone = ft;
-                if (ft - cubeGone > 1_500_000_000L && brain.taps > 0) gameOver(ms);
-                else if (brain.taps == 0) post("v" + VERSION + " · " + brain.state);
-            } else {
-                cubeGone = 0;
-                post(brain.state);
-            }
-            if ((frameNo++ & 1) == 0) record(ft);
+            if (tn < pauseUntil) return;
+            long c0 = System.nanoTime(); boolean tap = brain.onFrame(tn, c0 / 1e9 + 0.002); msFrame += 0.05f * ((System.nanoTime() - c0) / 1e6f - msFrame);
+            if (tap && !TapAccessibility.tap(tapX, tapY, 10))
+                main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
+
+            if (brain.playing() && !playing) { playing = true; lastResult = null; }
+            if (playing) note(tn, tap);
+            if (playing && tn - brain.lastSeen > 1.2) { gameOver(); pauseUntil = tn + 1; }
+            if (SystemClock.uptimeMillis() - lastUi >= 150) post(lastResult != null ? lastResult : line());
+            if (rec) { buf.position(0); buf.get(px, 0, y0); record(ft); }
         } finally {
             img.close();
         }
     }
 
-    private static String t(float v) { return v > 9 ? "∞" : String.format(Locale.US, "%.2fs", v); }
+    private String line() {
+        if (!playing) return "v" + VERSION + " · " + brain.state;
+        return String.format(Locale.US, "v%s · %d points · speed %.2f · delay %.0f ms · %.1f ms%s", VERSION, brain.bounces, brain.v, brain.lat * 1000, msFrame, brain.lost > 0 ? " · " + brain.lost + " lost" : "");
+    }
 
-    private void gameOver(long ms) {
-        brain.log(ms + " GAME OVER");
-        prefs.edit().putFloat("gUp", brain.gUp).putFloat("gDown", brain.gDown).putFloat("jumpV", brain.jumpV).putFloat("lat", brain.lat).apply();
+    private boolean playing = false; private double pauseUntil = 0; private String lastResult;
+
+    private void gameOver() {
+        playing = false;
+        final int points = brain.bounces; final String why = brain.lastWords();
+        brain.log(String.format(Locale.US, "GAME OVER at about %d points · %s · taps %d (%d double) lost %d · delay %.3f · gravity %.2f · jump %.3f", points, why, brain.taps, brain.twins, brain.lost, brain.lat, brain.kg, brain.jump));
+        if (brain.taps > 12) prefs.edit().putFloat("delay2", brain.lat).putFloat("gravity2", brain.kg).putFloat("jump2", brain.jump).apply();
         saveRecording("game over");
-        brain.reset(); cubeGone = 0;
-        main.post(() -> status.setText("Game over (debug zip saved)"));
-        lastUi = SystemClock.uptimeMillis() + 3000;
+        brain.reset();
+        lastResult = String.format(Locale.US, "v%s · Run over at about %d points\nWhy: %s\n(details saved in Download/dangerwall_debug)", VERSION, points, why);
+        final String msg = lastResult;
+        main.post(() -> status.setText(msg));
+    }
+
+    // last seconds of what the bot saw and wanted, for the debug zip
+    private static final int TN = 420; private final float[][] tele = new float[TN][]; private int teleN = 0;
+    private void note(double t, boolean tap) {
+        float[] f = tele[teleN % TN]; if (f == null) f = tele[teleN % TN] = new float[18]; teleN++;
+        f[0] = (float) (t - brain.startT); f[1] = brain.x; f[2] = brain.y; f[3] = brain.vy; f[4] = brain.v; f[5] = brain.cx; f[6] = brain.cy; f[7] = tap ? 1 : 0; f[8] = brain.lat; f[9] = brain.cost; f[10] = brain.room;
+        f[11] = brain.bounces; f[12] = brain.taps; f[13] = brain.lost; f[14] = brain.nL; f[15] = brain.nR; f[16] = brain.seen ? 1 : 0; f[17] = msFrame;
+    }
+    private String teleText() {
+        StringBuilder b = new StringBuilder("\nt, x, y, vy, speed, seenX, seenY, tap, delay, cost, room, points, taps, lost, left, right, seen, ms\n");
+        for (int i = Math.max(0, teleN - TN); i < teleN; i++) { float[] f = tele[i % TN]; for (int k = 0; k < f.length; k++) b.append(k > 0 ? "," : "").append(String.format(Locale.US, k == 0 || k == 4 || k == 8 ? "%.3f" : k == 7 || k > 10 && k < 17 ? "%.0f" : "%.1f", f[k])); b.append('\n'); }
+        return b.toString();
     }
 
     private long lastUi = 0;
@@ -201,7 +213,7 @@ public class DangerService extends Service {
         String blog;
         try { blog = brain.log.toString(); } catch (Throwable e) { blog = "(log busy)"; }
         final String lg = "reason: " + why + "\n"
-                + String.format(Locale.US, "v%s screen %dx%d capture %dx%d\n", VERSION, realW, realH, capW, capH) + blog;
+                + String.format(Locale.US, "v%s screen %dx%d capture %dx%d\n", VERSION, realW, realH, capW, capH) + blog + teleText();
         final long t0 = recStart;
         new Thread(() -> {
             try {
@@ -257,11 +269,10 @@ public class DangerService extends Service {
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { resetReq = true; status.setText("v" + VERSION + " · watching…"); }
             else {
-                if (TapAccessibility.isHeld()) TapAccessibility.release();
                 status.setText("Stopped · saved Download/dangerwall_debug zip"); saveRecording("stopped");
             }
         });
-        close.setOnClickListener(v -> { if (running) saveRecording("closed"); running = false; if (TapAccessibility.isHeld()) TapAccessibility.release(); stopSelf(); });
+        close.setOnClickListener(v -> { if (running) saveRecording("closed"); running = false; stopSelf(); });
         panelLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -312,7 +323,6 @@ public class DangerService extends Service {
     @Override
     public void onDestroy() {
         running = false;
-        if (TapAccessibility.isHeld()) TapAccessibility.release();
         if (display != null) display.release();
         if (projection != null) projection.stop();
         if (reader != null) reader.close();

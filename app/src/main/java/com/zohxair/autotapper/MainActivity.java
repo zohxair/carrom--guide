@@ -47,13 +47,13 @@ public class MainActivity extends Activity {
         chick.setText("Start Chicken Up Bot");
         chick.setTextSize(18);
         chick.setOnClickListener(v -> { mode = ChickService.class; begin(); });
-        root.addView(chick);
+        root.addView(chick, 0);                                   // newest games on top
 
         Button ramp = new Button(this);
         ramp.setText("Start Ramp Roll Bot");
         ramp.setTextSize(18);
         ramp.setOnClickListener(v -> { mode = RampService.class; begin(); });
-        root.addView(ramp);
+        root.addView(ramp, 1);
 
         Button anchors = new Button(this);
         anchors.setText("Start Anchors Bot");
@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
         danger.setText("Start Dangerwall Bot");
         danger.setTextSize(18);
         danger.setOnClickListener(v -> { mode = DangerService.class; begin(); });
-        root.addView(danger);
+        root.addView(danger, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -262,9 +262,10 @@ public class MainActivity extends Activity {
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
                 + "Dangerwall Bot\n"
-                + "Open Dangerwall, press Start, tap START on the panel. It reads the spikes on the wall the box is "
-                + "flying to, predicts the flight and taps only when that keeps it clear of every spike and the red "
-                + "lines. It measures the jump and gravity itself. Saves Download/dangerwall_debug_….zip.\n\n"
+                + "Open Dangerwall, tap START on the panel, then start the round with one touch. From then on don't "
+                + "touch the screen. It sees the box and every spike, searches the best taps past the next two walls "
+                + "and hops low, under the spikes. It learns delay, gravity and jump height while playing. "
+                + "It never presses Play itself, so it can't use up a try. Saves Download/dangerwall_debug_….zip.\n\n"
                 + "Doble Bot\n"
                 + "Open Doble, tap START on the panel (top-left), then press Start in the game. It watches both ships "
                 + "and every block and gem, and taps a side to move a ship as soon as a block is coming and the other "

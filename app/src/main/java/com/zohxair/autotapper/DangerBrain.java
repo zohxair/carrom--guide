@@ -1,260 +1,169 @@
 package com.zohxair.autotapper;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * Dangerwall: a white box flies left/right between two walls with red spikes on them; a tap makes it jump.
- * Touching a spike, or the red line at the top or bottom, ends the run.
+ * Dangerwall: a white box flies left and right between two walls with red spikes; a tap makes it jump. Touching a spike or
+ * the red line at the top or bottom ends the run. (No Android classes, so it can be tested on recordings and in a simulator.)
  *
- * From the recording: the box moves sideways at a steady (slowly rising) speed, a tap sets its upward speed,
- * and it falls faster than it rises. Every frame it reads the spikes on the wall it's flying to, predicts the
- * flight, and tries "no tap", "tap at time t" and "tap, then tap again" plans; it taps now only if the safest
- * plan starts with a tap now. Gravity, jump speed and tap delay are measured from its own jumps while playing.
- * Units: capture pixels (half the screen), seconds.
+ * Measured from a recording: the box flies sideways at 0.35 screen widths/s and gets 0.012 faster every second. Gravity grows
+ * with it (3.35 x the sideways speed), and every tap throws the box up just hard enough to rise 0.21 widths, whatever it did before.
+ * It bounces when its flat side touches a wall. The wall it leaves gets new spikes (one more every 6 points), always in the
+ * upper 60% of the wall; so there's always a way through at the bottom.
+ * Every frame: find the box and the spikes, predict the box through the taps still on their way, search all sensible tap
+ * sequences until past the next two walls, and tap now if the safest one starts with a tap.
  */
-public abstract class DangerBrain {
-    abstract int px(int x, int y);
-    int w, h;
+public class DangerBrain {
+    byte[] buf; int rs, ps = 4, w = 540, h = 1170;                                    // the picture: r, g, b, a per pixel
+    static final float HALF = 0.0537f, SPH = 0.0528f, SPD = 0.0796f, ACC = 0.0122f, ZONE = 0.60f;   // half the box; half a spike's height, its depth; speed-up; spikes live in this upper part of the wall
 
-    static boolean isBox(int c) { return (c >> 16 & 0xff) > 238 && (c >> 8 & 0xff) > 238 && (c & 0xff) > 238; }
-    static boolean isRed(int c) { int r = c >> 16 & 0xff, g = c >> 8 & 0xff, b = c & 0xff; return r > 190 && g < 110 && b < 120; }
-
-    // physics (learned)
-    float gUp = 560, gDown = 820, jumpV = 330, lat = 0.07f, vxAbs = 180;
-    float half = 40;                    // half the box's size (it spins: we use its bounding box)
-    // field
-    float ceilY, floorY, wallL, wallR;
-    // seen
-    boolean seen; float bx, by, vy, vx;
-    static final int MAXS = 16;
-    final float[] spL0 = new float[MAXS], spL1 = new float[MAXS], spR0 = new float[MAXS], spR1 = new float[MAXS];
-    int nsL, nsR;
-    float spikeDepth = 44;
-    // history
-    private final double[] hT = new double[10]; private final float[] hX = new float[10], hY = new float[10];
-    private int hn = 0;
-    private boolean jumpFitPending = false;
-    private double lastTapAt = -9, tapEffect = -9; private boolean tapCheck = false; private float vyAtTap;
-    int taps = 0, frames = 0;
-    String state = "";
-    float lastMargin;
-
-    void reset() { hn = 0; lastTapAt = -9; tapEffect = -9; tapCheck = false; taps = 0; frames = 0; }
-
-    // ---------- seeing ----------
-    private int[] grid, stack; private int gw, gh; private float bigSide;
-
-    private boolean findBox() {
-        int y0 = (int) (ceilY > 0 ? ceilY : h * 0.2f), y1 = (int) (floorY > 0 ? floorY : h * 0.99f);
-        gw = w / 2; gh = (y1 - y0) / 2;
-        if (gh <= 0) return false;
-        if (grid == null || grid.length < gw * gh) { grid = new int[gw * gh]; stack = new int[gw * gh]; }
-        for (int j = 0; j < gh; j++) for (int i = 0; i < gw; i++) grid[j * gw + i] = isBox(px(i * 2, y0 + j * 2)) ? -1 : 0;
-        float best = -Float.MAX_VALUE; boolean found = false; int lab = 0;
-        for (int s = 0; s < gw * gh; s++) {
-            if (grid[s] != -1) continue;
-            lab++;
-            int sp = 0; stack[sp++] = s; grid[s] = lab;
-            long sx = 0, sy = 0; int cnt = 0, minX = 9999, maxX = -1, minY = 9999, maxY = -1;
-            while (sp > 0) {
-                int q = stack[--sp]; int qx = q % gw, qy = q / gw;
-                sx += qx; sy += qy; cnt++;
-                if (qx < minX) minX = qx; if (qx > maxX) maxX = qx; if (qy < minY) minY = qy; if (qy > maxY) maxY = qy;
-                if (qx > 0 && grid[q - 1] == -1) { grid[q - 1] = lab; stack[sp++] = q - 1; }
-                if (qx < gw - 1 && grid[q + 1] == -1) { grid[q + 1] = lab; stack[sp++] = q + 1; }
-                if (qy > 0 && grid[q - gw] == -1) { grid[q - gw] = lab; stack[sp++] = q - gw; }
-                if (qy < gh - 1 && grid[q + gw] == -1) { grid[q + gw] = lab; stack[sp++] = q + gw; }
-            }
-            float bw = (maxX - minX + 1), bh = (maxY - minY + 1);
-            if (cnt < 0.0025f * w * w || bh / bw < 0.6f || bh / bw > 1.6f || cnt < 0.45f * bw * bh) continue;
-            float cx = (float) sx / cnt * 2, cy = y0 + (float) sy / cnt * 2;
-            // the box: big and square; prefer the one near where it was (the score digits are white too)
-            float score = cnt;
-            if (seen && hn > 0) score -= 3 * Math.abs(cx - hX[hn - 1]) + 3 * Math.abs(cy - hY[hn - 1]);
-            if (score > best) { best = score; found = true; bx = cx; by = cy; bigSide = Math.max(bw, bh); }
-        }
-        if (found) half += 0.2f * (Math.min(70, bigSide) - half);
-        return found;
-    }
-
-    private void findField() {
-        // the red lines at the top and bottom: rows that are red almost all the way across
-        if (ceilY == 0) {
-            for (int y = (int) (h * 0.12f); y < h * 0.45f; y++) { int n = 0; for (int x = 0; x < w; x += 6) if (isRed(px(x, y))) n++; if (n > w / 6 * 0.6f) { ceilY = y + 2; break; } }
-            for (int y = h - 3; y > h * 0.6f; y--) { int n = 0; for (int x = 0; x < w; x += 6) if (isRed(px(x, y))) n++; if (n > w / 6 * 0.6f) { floorY = y - 2; break; } }
-            if (ceilY == 0) ceilY = h * 0.245f;
-            if (floorY == 0) floorY = h * 0.98f;
-            wallL = w * 0.072f; wallR = w * 0.928f;
-        }
-        // spikes: red runs touching each wall
-        nsL = nsR = 0;
-        int xl = Math.round(w * 0.012f), xr = Math.round(w * 0.988f);
-        int sL = -1, sR = -1;
-        for (int y = (int) ceilY + 4; y < floorY - 4; y++) {
-            boolean l = isRed(px(xl, y)), r = isRed(px(xr, y));
-            if (l && sL < 0) sL = y; if (!l && sL >= 0) { if (y - sL > 6 && nsL < MAXS) { spL0[nsL] = sL; spL1[nsL] = y; nsL++; } sL = -1; }
-            if (r && sR < 0) sR = y; if (!r && sR >= 0) { if (y - sR > 6 && nsR < MAXS) { spR0[nsR] = sR; spR1[nsR] = y; nsR++; } sR = -1; }
-        }
-    }
-
-    /** Least-squares y = c0 + c1 (t - t0) + c2 (t - t0)^2 over history [i0, i1). */
-    private double[] quadFit(int i0, int i1, double t0) {
-        double[][] A = new double[3][4];
-        for (int i = i0; i < i1; i++) {
-            double t = hT[i] - t0, y = hY[i];
-            double[] r = {1, t, t * t};
-            for (int p = 0; p < 3; p++) { for (int q = 0; q < 3; q++) A[p][q] += r[p] * r[q]; A[p][3] += r[p] * y; }
-        }
-        for (int c = 0; c < 3; c++) {
-            int piv = c; for (int r2 = c + 1; r2 < 3; r2++) if (Math.abs(A[r2][c]) > Math.abs(A[piv][c])) piv = r2;
-            double[] tmp = A[c]; A[c] = A[piv]; A[piv] = tmp;
-            if (Math.abs(A[c][c]) < 1e-12) return new double[]{hY[i1 - 1], 0, 0};
-            for (int r2 = 0; r2 < 3; r2++) if (r2 != c) { double f = A[r2][c] / A[c][c]; for (int k = c; k < 4; k++) A[r2][k] -= f * A[c][k]; }
-        }
-        return new double[]{A[0][3] / A[0][0], A[1][3] / A[1][1], A[2][3] / A[2][2]};
-    }
-
-    // ---------- predicting ----------
-    /** y after dt seconds from (y, v), no taps. Returns new y; v in out[0]. */
-    private final float[] vOut = new float[1];
-    private float fly(float y, float v, float dt) {
-        // piecewise: rising with gUp until v reaches 0, then falling with gDown
-        if (v < 0) {
-            float tUp = -v / gUp;
-            if (dt <= tUp) { vOut[0] = v + gUp * dt; return y + v * dt + 0.5f * gUp * dt * dt; }
-            y += v * tUp + 0.5f * gUp * tUp * tUp; dt -= tUp; v = 0;
-        }
-        vOut[0] = v + gDown * dt;
-        return y + v * dt + 0.5f * gDown * dt * dt;
-    }
-
-    /**
-     * Safety margin (px) of: tap now (or not), then a simple pilot that taps whenever the box is falling below
-     * yT (at most every 0.12 s), until just past the wall. The margin is the closest it gets to anything red.
-     */
-    private float rollout(float y, float v, float tw, boolean tapNow, float yT, int toWall) {
-        float m = Float.MAX_VALUE;
-        float t = 0, dt = 0.01f, lastTap = -1;
-        float wallIn = (spikeDepth + half * 0.6f) / Math.max(60, vxAbs);
-        float leg = (wallR - wallL) / Math.max(60, vxAbs);
-        float horizon = Math.min(tw + leg + 0.05f, Math.max(tw + 0.1f, 1.2f));   // past this wall, into the next leg
-        if (tapNow) { v = -jumpV; lastTap = 0; }
-        float[] a = toWall > 0 ? spR0 : spL0, b = toWall > 0 ? spR1 : spL1; int n = toWall > 0 ? nsR : nsL;
-        float[] a3 = toWall > 0 ? spL0 : spR0, b3 = toWall > 0 ? spL1 : spR1; int n3 = toWall > 0 ? nsL : nsR;
-        while (t < horizon) {
-            y = fly(y, v, dt); v = vOut[0]; t += dt;
-            if (t >= 0.045f && (lastTap < 0 || t - lastTap >= 0.12f) && v > 0 && y > yT) { v = -jumpV; lastTap = t; }
-            m = Math.min(m, Math.min(y - half - ceilY, floorY - (y + half)));
-            if (t >= tw - wallIn && t <= tw + 0.02f)
-                for (int i = 0; i < n; i++) m = Math.min(m, Math.max(a[i] - (y + half), (y - half) - b[i]));
-            // the far wall (its spikes may still change, so count them a bit less)
-            if (t >= tw + leg - wallIn && t <= tw + leg + 0.02f)
-                for (int i = 0; i < n3; i++) m = Math.min(m, 20 + Math.max(a3[i] - (y + half), (y - half) - b3[i]));
-            if (m < -60) return m;
-        }
-        return m;
-    }
-
-    /**
-     * One frame (ft = frame time, now: seconds). Returns true to tap now.
-     */
-    boolean onFrame(double ft, double now) {
-        frames++;
-        findField();
-        boolean ok = findBox();
-        seen = ok;
-        if (!ok) { state = "Looking for the box…"; return false; }
-        if (hn > 0 && ft <= hT[hn - 1]) return false;
-        if (hn == hT.length) { System.arraycopy(hT, 1, hT, 0, hn - 1); System.arraycopy(hX, 1, hX, 0, hn - 1); System.arraycopy(hY, 1, hY, 0, hn - 1); hn--; }
-        hT[hn] = ft; hX[hn] = bx; hY[hn] = by; hn++;
-        if (hn < 3) { state = "Tracking…"; return false; }
-        // velocities from the last 3 frames
-        int a = hn - 3;
-        double dt = hT[hn - 1] - hT[a];
-        vx = (float) ((hX[hn - 1] - hX[a]) / dt);
-        float v1 = (float) ((hY[hn - 2] - hY[a]) / (hT[hn - 2] - hT[a])), v2 = (float) ((hY[hn - 1] - hY[hn - 2]) / (hT[hn - 1] - hT[hn - 2]));
-        vy = 0.6f * v2 + 0.4f * v1;
-        if (Math.abs(vx) > 40 && Math.abs(vx) < 2000) vxAbs += 0.1f * (Math.abs(vx) - vxAbs);
-        // walls: where it turns around
-        if (hn >= 4) {
-            float d1 = hX[hn - 2] - hX[hn - 3], d2 = hX[hn - 1] - hX[hn - 2];
-            if (d1 * d2 < 0 && Math.abs(d1) > 1 && Math.abs(d2) > 1) {
-                float xt = hX[hn - 2];
-                if (xt < w * 0.15f) wallL += 0.3f * (xt - wallL); else if (xt > w * 0.85f) wallR += 0.3f * (xt - wallR);
-            }
-        }
-        // learn from our own taps: when did the jump start, and how fast
-        if (tapCheck && ft - lastTapAt < 0.35) {
-            if (v2 < vyAtTap - 0.4f * jumpV && v2 < -0.3f * jumpV) {
-                float l = (float) (hT[hn - 2] - lastTapAt);
-                if (l > 0.02f && l < 0.2f) lat += 0.2f * (l - lat);
-                tapCheck = false; tapEffect = lastTapAt + lat; jumpFitPending = true;
-            }
-        } else tapCheck = false;
-        // jump speed: fit the rise right after our jump (no other tap since)
-        if (jumpFitPending && ft - tapEffect > 0.14) {
-            int i0 = -1; for (int i = 0; i < hn; i++) if (hT[i] >= tapEffect + 0.015) { i0 = i; break; }
-            if (i0 >= 0 && hn - i0 >= 6 && lastTapAt + lat <= tapEffect + 1e-6) {
-                double[] c = quadFit(i0, hn, tapEffect);
-                float vj = (float) -c[1];
-                if (vj > 80 && vj < 2500) jumpV += 0.25f * (vj - jumpV);
-            }
-            jumpFitPending = false;
-        }
-        // gravity: fit a parabola to the last frames when no jump happened in them
-        if (hn >= 8 && hT[hn - 8] > tapEffect + 0.02 && hT[hn - 8] > lastTapAt + lat + 0.03) {
-            double t0 = hT[hn - 1];
-            double[] c = quadFit(hn - 8, hn, t0);
-            float acc = (float) (2 * c[2]), vNow = (float) c[1];
-            if (acc > 200 && acc < 3000) {
-                if (vNow < -40) gUp += 0.08f * (acc - gUp); else if (vNow > 40) gDown += 0.08f * (acc - gDown);
-            }
-            vy = vNow;
-        }
-
-        int toWall = vx > 0 ? 1 : -1;
-        if (Math.abs(vx) < 20) { state = "Waiting for the box to move…"; return false; }
-        // state when a tap sent now would act
-        float y = by, v = vy;
-        double age = now - ft;
-        float pre = (float) (age + lat);
-        // a tap we sent that hasn't shown yet: assume it lands
-        if (now - lastTapAt < lat + 0.03 && tapCheck) {
-            float done = (float) (lastTapAt + lat - ft);
-            if (done > 0) { y = fly(y, v, done); v = -jumpV; y = fly(y, v, pre - done); v = vOut[0]; }
-            else { v = -jumpV; y = fly(y, v, pre); v = vOut[0]; }
-        } else { y = fly(y, v, pre); v = vOut[0]; }
-        float xNow = bx + vx * pre;
-        float tw = toWall > 0 ? (wallR - xNow) / vxAbs : (xNow - wallL) / vxAbs;
-        if (tw < 0) tw = 0;
-
-        // targets: the middle of each clear stretch of the wall (and of the whole field)
-        float[] a2 = toWall > 0 ? spR0 : spL0, b2 = toWall > 0 ? spR1 : spL1; int n2 = toWall > 0 ? nsR : nsL;
-        float lo = ceilY + half, hi = floorY - half;
-        float bestTap = -Float.MAX_VALUE, bestWait = -Float.MAX_VALUE;
-        for (int k = 0; k <= n2; k++) {
-            float g0 = k == 0 ? lo : b2[k - 1] + half, g1 = k == n2 ? hi : a2[k] - half;
-            // spikes are sorted top to bottom; the gap between spike k-1 and k
-            if (g1 - g0 < 4) continue;
-            float H = jumpV * jumpV / (2 * gUp);                  // how high one jump goes
-            for (int q = 0; q <= 4; q++) {
-                // a tap at yT sends it up to about yT - H, so tapping when it falls below yT keeps it in [yT-H, yT]
-                float yT = (g1 - g0 > H) ? g0 + H + (g1 - g0 - H) * (0.25f * q) : (g0 + g1) / 2f + H / 2f - 6 + 3 * q;
-                bestTap = Math.max(bestTap, rollout(y, v, tw, true, yT, toWall));
-                bestWait = Math.max(bestWait, rollout(y, v, tw, false, yT, toWall));
-            }
-        }
-        float best = Math.max(bestTap, bestWait);
-        float bestT1 = bestTap > bestWait + 1 ? 0 : -1;
-        lastMargin = best;
-        // never stack a tap on one that hasn't shown up yet
-        boolean tap = bestT1 >= 0 && now - lastTapAt > Math.max(0.1f, lat + 0.04f) && !tapCheck;
-        if (tap) { lastTapAt = now; tapCheck = true; vyAtTap = vy; taps++; }
-        state = String.format(Locale.US, "To %s wall in %.2fs · margin %.0f · jump %.0f g %.0f/%.0f · delay %dms",
-                toWall > 0 ? "right" : "left", tw, best, jumpV, gUp, gDown, Math.round(lat * 1000));
-        return tap;
-    }
-
+    // ---- what it sees
+    boolean seen, field; float cx, cy; float ceilY, floorY; static final int MAXS = 16; final float[] spL = new float[MAXS], spR = new float[MAXS]; int nL, nR;   // spike middles per wall
+    // ---- what it knows (pixels, seconds)
+    float x, y, vy, v = 0.352f, kg = 3.35f, jump = 0.2074f, lat = 0.065f; int dir = 1, taps, lost, bounces, frames; double startT = -1, lastT = -1; float cost, room; String state = "";
+    private final double[] tT = new double[16], tE = new double[16]; private final int[] tS = new int[16]; private int tn;     // taps: sent, expected to arrive, 0 on its way / 1 arrived / 3 lost
+    double lastSeen = -9; private double arrived = -9, lastBounce = -9, redT = -9; private int run, odd; private boolean twin; int twins; private float step; private float px1, py1; private double pt1; private final double[] fT = new double[80]; private final float[] fY = new float[80]; private int fn;
     final StringBuilder log = new StringBuilder();
-    synchronized void log(String s) { if (log.length() > 100_000) log.delete(0, 30_000); log.append(s).append('\n'); }
+    synchronized void log(String s) { if (log.length() > 100_000) log.delete(0, 30_000); log.append(String.format(Locale.US, "%.3f ", lastT - Math.max(0, startT))).append(s).append('\n'); }
+
+    void reset() { seen = field = false; twin = false; twins = tn = taps = lost = bounces = frames = run = odd = fn = 0; startT = lastT = -1; lastSeen = arrived = lastBounce = redT = -9; v = 0.352f; ceilY = floorY = 0; nL = nR = 0; log.setLength(0); state = ""; }
+    boolean playing() { return startT > 0; }
+
+    // ------------------------------------------------------------------ eyes
+    private boolean red(int o) { int r = buf[o] & 255, g = buf[o + 1] & 255, b = buf[o + 2] & 255; return r > 140 && g < 125 && b < 140 && r > g + 60 && r > b + 40; }
+    private float redRow(int y) { int n = 0, k = 0; for (int xx = w / 40, o = y * rs + xx * ps; xx < w - w / 40; xx += 6, o += 6 * ps) { k++; if (red(o)) n++; } return n / (float) k; }
+    private boolean lineAt(float y) { for (int q = -3; q <= 3; q++) { int yy = Math.round(y) + q; if (yy >= 0 && yy < h && redRow(yy) > 0.5f) return true; } return false; }
+    /** The red lines at the top and bottom. Without both of them this isn't the game: no taps then. */
+    private boolean findField(double t) {
+        if (ceilY > 0 && lineAt(ceilY) && lineAt(floorY)) { redT = t; return true; }
+        if (ceilY > 0 && t - redT < 0.4) return true;
+        float a = 0, b = 0; for (int y = Math.round(0.10f * h); y < 0.45f * h; y++) if (redRow(y) > 0.6f) { a = y; while (redRow(y + 1) > 0.6f) y++; a = y; break; }
+        if (a > 0) for (int y = h - 2; y > 0.6f * h; y--) if (redRow(y) > 0.6f) { b = y; while (redRow(y - 1) > 0.6f) y--; b = y; break; }
+        if (a == 0 || b == 0) return false; ceilY = a; floorY = b; redT = t; return true;
+    }
+    private boolean white(int o) { return (buf[o] & 255) > 247 && (buf[o + 1] & 255) > 247 && (buf[o + 2] & 255) > 247; }
+    private int[] integ = new int[1];
+    /** The box: the only place where a whole square of white fits. */
+    private boolean findBox(double t) {
+        float u = w / 540f; int q = Math.round(39 * u), need = Math.round(0.93f * q * q); float bx = -1, by = -1; int y0 = Math.round(ceilY) + 1, y1 = Math.round(floorY) - 1;
+        if (t - lastSeen < 0.25 && playing()) {                                       // near where it should be by now, with or without a jump in between
+            float ex = x + dir * v * w * step, ey = y + vy * step + 0.5f * g() * step * step, up = Math.max(0, vy + g() * step + v0()) * step; if (ex > w - HALF * w) ex = 2 * (w - HALF * w) - ex; else if (ex < HALF * w) ex = 2 * HALF * w - ex;
+            int R = Math.round((16 + 300 * (float) (t - lastSeen)) * u) + q / 2, x0 = Math.max(0, Math.round(ex) - R), x1 = Math.min(w, Math.round(ex) + R), a = Math.max(y0, Math.round(ey - up) - R), e = Math.min(y1, Math.round(ey) + R), W = x1 - x0 + 1, H = e - a + 1; if (W <= q || H <= q) return false;
+            if (integ.length < W * H) integ = new int[W * H + 4000]; Arrays.fill(integ, 0, W, 0);
+            for (int yy = 1; yy < H; yy++) { int s = 0, o = (a + yy - 1) * rs + x0 * ps, i = yy * W; integ[i] = 0; for (int xx = 1; xx < W; xx++, o += ps) { if (white(o)) s++; integ[i + xx] = integ[i - W + xx] + s; } }
+            float best = -1; for (int yy = q; yy < H; yy += 2) for (int xx = q; xx < W; xx += 2) { int c = integ[yy * W + xx] - integ[(yy - q) * W + xx] - integ[yy * W + xx - q] + integ[(yy - q) * W + xx - q]; if (c < need) continue; float mx = x0 + xx - q / 2f, my = a + yy - q / 2f, s = c - 1.2f * (Math.abs(mx - ex) + Math.max(0, Math.max(my - ey, ey - up - my))) / u; if (s > best) { best = s; bx = mx; by = my; } }
+        } else {                                                                      // anywhere in the field
+            int st = Math.max(3, Math.round(5 * u)), m = q / st; for (int yy = y0 + q / 2; yy < y1 - q / 2 && bx < 0; yy += st * 2) for (int xx = q / 2 + 1; xx < w - q / 2 - 1; xx += st * 2) {
+                boolean ok = true; for (int p = 0; p <= m && ok; p++) for (int k = 0; k <= m; k++) { int xa = xx - q / 2 + k * st, ya = yy - q / 2 + p * st; if (!white(ya * rs + xa * ps)) { ok = false; break; } } if (ok) { bx = xx; by = yy; break; } }
+        }
+        if (bx < 0) return false;
+        // exact middle: centre of all white within the box's half diagonal
+        float rad = 41.5f * u; int n = 0; for (int k = 0; k < 6; k++) { long sx = 0, sy = 0; n = 0; int xa = Math.max(0, (int) (bx - rad)), xb = Math.min(w - 1, (int) (bx + rad)), ya = Math.max(y0, (int) (by - rad)), yb = Math.min(y1, (int) (by + rad)); for (int yy = ya; yy <= yb; yy++) { float dy = yy - by; for (int xx = xa, o = yy * rs + xa * ps; xx <= xb; xx++, o += ps) { float dx = xx - bx; if (dx * dx + dy * dy < rad * rad && white(o)) { sx += xx; sy += yy; n++; } } } if (n == 0) return false; float nx = sx / (float) n, ny = sy / (float) n; boolean done = Math.abs(nx - bx) + Math.abs(ny - by) < 0.15f; bx = nx; by = ny; if (done) break; }
+        if (n < 2400 * u * u || n > 5200 * u * u) return false; cx = bx; cy = by; return true;
+    }
+    private void findSpikes() {
+        float u = w / 540f; for (int s = 0; s < 2; s++) {
+            float[] A = s == 0 ? spL : spR; int n = 0, st = -1, xc = s == 0 ? Math.round(5 * u) : w - 1 - Math.round(5 * u); int e = Math.round(floorY) - 4; for (int yy = Math.round(ceilY) + 5; yy <= e; yy++) { boolean r = yy < e && red(yy * rs + xc * ps); if (r) { if (st < 0) st = yy; } else if (st >= 0) { int len = yy - st; if (len > 5 * u && n < MAXS) { if (len > 75 * u) { A[n++] = st + 26 * u; if (n < MAXS) A[n++] = yy - 26 * u; } else A[n++] = (st + yy) / 2f; } st = -1; } }
+            if (s == 0) nL = n; else nR = n;
+        }
+    }
+    /** Reads one picture; replaced in the fast simulator. */
+    boolean look(double t) { field = findField(t); if (!field) return false; if (!findBox(t)) return false; findSpikes(); return true; }
+
+    // ------------------------------------------------------------------ flight
+    private float g() { return kg * v * w; } private float v0() { return (float) Math.sqrt(2 * g() * jump * w); }
+    private void fly(double dt) { float d = (float) dt, a = g(); y += vy * d + 0.5f * a * d * d; vy += a * d; }
+
+    /** One frame (t: when the picture was taken, now: when a tap would leave). Returns true to tap now. */
+    boolean onFrame(double t, double now) {
+        if (lastT >= 0 && t <= lastT) return false; float dt = lastT < 0 ? 0 : (float) Math.min(0.25, t - lastT), u = w / 540f; lastT = t; frames++; step = dt; seen = look(t);
+        if (startT < 0) {                                                             // wait until the box flies
+            if (!field) { state = "open Dangerwall and start a round"; run = 0; return false; } if (!seen) { state = "waiting for the box"; run = 0; return false; }
+            if (run > 0) { float sx = (float) ((cx - px1) / (t - pt1)) / w; if (Math.abs(sx) > 0.15f && Math.abs(sx) < 4 && (run == 1 || sx * dir > 0)) { dir = sx > 0 ? 1 : -1; vy = (float) ((cy - py1) / (t - pt1)); v += (run == 1 ? 1 : 0.4f) * (Math.abs(sx) - v); run++; } else run = 1; } else run = 1;
+            px1 = cx; py1 = cy; pt1 = t; x = cx; y = cy; if (run < 4) return false; startT = t; v = Math.max(0.3f, v); lastSeen = t; vy = Math.max(-1.5f * w, Math.min(1.5f * w, vy)); fn = 0; log(String.format(Locale.US, "box at %.0f,%.0f flying %s at %.2f, lines %.0f and %.0f", cx, cy, dir > 0 ? "right" : "left", v, ceilY, floorY));
+        } else {
+            v += ACC * dt; x += dir * v * w * dt; float lo = HALF * w, hi = w - lo; if (x > hi) { x = 2 * hi - x; dir = -1; bounce(t); } else if (x < lo) { x = 2 * lo - x; dir = 1; bounce(t); }
+            if (seen) observe(t, dt); else blind(t, dt);
+            if (!field && t - redT > 0.5 || t - lastSeen > 0.45) { state = "lost sight of the box"; return false; }
+        }
+        boolean tap = plan(t, now);
+        if (!tap && tn > 0 && tS[tn - 1 & 15] == 0 && now - tT[tn - 1 & 15] > INS && !twin) {   // a tap is on its way. If it got lost, would there be time for another one? If not, send a second one now, provided that a double jump does no harm
+            int i = tn - 1 & 15, j = tn & 15; float g = g(), below = Math.max(0, floorY - HALF * w - y), left = (-vy + (float) Math.sqrt(vy * vy + 2 * g * below)) / g;
+            if (left < tE[i] - t + LATE + lat + RES) { float c = cost, r = room; tT[j] = now; tE[j] = now + TW + lat; tS[j] = 0; tn++; plan(t, now + TW); tn--; if (cost < c + SAFE) { tap = twin = true; twins++; } else cost = c; room = r; }
+        } else if (tap) twin = false;
+        state = String.format(Locale.US, "%d · speed %.2f · %d spikes · room %.0f · delay %.0f ms%s", bounces, v, dir > 0 ? nR : nL, room, lat * 1000, lost > 0 ? " · " + lost + " lost" : "");
+        if (tap) { int i = tn & 15; tT[i] = now; tE[i] = now + lat; tS[i] = 0; tn++; taps++; } return tap;
+    }
+    private void bounce(double t) {
+        bounces++; lastBounce = t; float a = (y - ceilY) / Math.max(1, floorY - ceilY);
+        log(String.format(Locale.US, "%d · %s wall at %.2f · speed %.3f · left %s · right %s", bounces, dir < 0 ? "right" : "left", a, v, list(spL, nL), list(spR, nR)));
+    }
+    /** Where the spikes are, as a share of the wall from top to bottom. */
+    private String list(float[] s, int n) { StringBuilder b = new StringBuilder(); for (int i = 0; i < n; i++) b.append(i > 0 ? " " : "").append(String.format(Locale.US, "%.2f", (s[i] - ceilY) / Math.max(1, floorY - ceilY))); return b.toString(); }
+    /** What most likely ended the run. */
+    String lastWords() {
+        if (floorY <= ceilY) return "lost sight of the game"; float a = cy - HALF * w - ceilY, b = floorY - HALF * w - cy, u = w / 540f; if (b < 45 * u) return "hit the bottom line"; if (a < 45 * u) return "hit the top line";
+        return Math.min(cx, w - cx) < 100 * u ? "hit a spike" : "lost sight of the box";
+    }
+    private void learn() {                                                            // the flight since the last jump: how strong are jump and gravity really?
+        if (fn >= 9 && fT[fn - 1] - fT[0] > 0.17) {
+            double[][] A = new double[3][4]; double t0 = arrived; for (int i = 0; i < fn; i++) { double q = fT[i] - t0; double[] r = {1, q, q * q}; for (int a = 0; a < 3; a++) { for (int b = 0; b < 3; b++) A[a][b] += r[a] * r[b]; A[a][3] += r[a] * fY[i]; } }
+            for (int c = 0; c < 3; c++) { int p = c; for (int r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r; double[] m = A[c]; A[c] = A[p]; A[p] = m; if (Math.abs(A[c][c]) < 1e-14) return; for (int r = 0; r < 3; r++) if (r != c) { double f = A[r][c] / A[c][c]; for (int k = c; k < 4; k++) A[r][k] -= f * A[c][k]; } }
+            double a = 2 * A[2][3] / A[2][2], b = -A[1][3] / A[1][1]; if (a > 0 && b > 0) { float k = (float) (a / (v * w)), j = (float) (b * b / (2 * a) / w), q = (float) Math.min(0.35, (fT[fn - 1] - fT[0]) * 0.6); if (k > 1.8f && k < 6 && j > 0.11f && j < 0.36f) { kg += q * (k - kg); jump += q * (j - jump); } }
+        }
+        fn = 0;
+    }
+    /** The picture shows where the box really is: has a tap arrived, and when exactly? */
+    private void observe(double t, float dt) {
+        float u = w / 540f, rx = cx - x; lastSeen = t;
+        if (Math.abs(rx) < 34 * u) { x += 0.35f * rx; if (t - lastBounce > 0.05) v += 0.03f * rx * dir / Math.max(0.006f, dt) / w; odd = 0; }
+        else if (++odd >= 3) { dir = cx > px1 ? 1 : -1; x = cx; odd = 0; log("found it again further on"); }
+        v = Math.max(0.25f, Math.min(6f, v)); fly(dt); float d = y - cy, dv = vy + v0(); int k = tn - 1; while (k >= 0 && k > tn - 5 && tS[k & 15] != 0) k--; boolean pend = k >= 0 && k > tn - 5 && tS[k & 15] == 0; while (pend && k > 0 && k - 1 > tn - 6 && tS[k - 1 & 15] == 0) k--;   // the oldest one on its way
+        int i = k & 15; boolean may = pend && t - tT[i] > 0.012;
+        if (dv > 0.12f * w && d > Math.max(2.6f * u, 0.0035f * dv) && (may || d > 7 * u || tn > 0 && tS[tn - 1 & 15] == 3 && t - tT[tn - 1 & 15] < 0.3)) {   // higher than it could be without a jump
+            float ga = g(), q = dv * dv - 4 * ga * d, tau = Math.min(q > 0 ? (dv - (float) Math.sqrt(q)) / (2 * ga) : dv / (2 * ga), dt + 0.012f); learn(); arrived = t - tau; y = cy; vy = -v0() + g() * tau; fT[0] = t; fY[0] = cy; fn = 1;
+            while (may && k + 1 < tn && tS[k + 1 & 15] == 0 && arrived - tT[i] > lat + 0.013 && arrived - tT[k + 1 & 15] > lat - 0.008) { tS[i] = 3; lost++; i = ++k & 15; }   // the closer one; the one before got lost
+            if (!may && tn > 0 && tS[tn - 1 & 15] == 3) { i = tn - 1 & 15; may = true; lost--; } if (may) { tS[i] = 1; tE[i] = arrived; float s = (float) (arrived - tT[i]); int o = i - 1 & 15; if (s < lat - 0.03f && tn > 1 && tS[o] == 3 && arrived - tT[o] < lat + 0.09) { tS[i] = 0; tS[o] = 1; tE[o] = arrived; tE[i] = Math.max(t + 0.002, tT[i] + lat); lost--; } else if (s > 0.01f && s < 0.25f && dv > 0.4f * w && (taps < 6 || Math.abs(s - lat) < 0.035f)) lat += (taps < 5 ? 0.35f : 0.12f) * (s - lat); }
+        } else {
+            if (pend) { if (dv < 0.12f * w) { if (t > tE[i]) { tS[i] = 1; vy = -v0(); arrived = t; fn = 0; } }            // it was rising that fast anyway: no way to tell, take the usual delay
+                else if (t - tT[i] > lat + LATE) { tS[i] = 3; lost++; if (lost < 30) log("a tap did nothing"); } else if (tE[i] < t + 0.002) tE[i] = t + 0.002; }
+            if (Math.abs(d) > 22 * u) { vy = (float) ((cy - py1) / Math.max(0.006, t - pt1) + 0.5 * g() * (t - pt1)); y = cy; fn = 0; } else { y -= 0.35f * d; vy -= 0.035f * d / Math.max(0.006f, dt); if (arrived > 0 && fn < 80 && t - arrived > 0.012) { fT[fn] = t; fY[fn++] = cy; } }
+        }
+        px1 = cx; py1 = cy; pt1 = t;
+    }
+    private void blind(double t, float dt) { double a = t - dt; for (int k = Math.max(0, tn - 4); k < tn; k++) { int i = k & 15; if (tS[i] != 0 || tE[i] > t) continue; double e = Math.max(a, tE[i]); fly(e - a); a = e; vy = -v0(); tS[i] = 1; arrived = e; fn = 0; } fly(t - a); }
+
+    // ------------------------------------------------------------------ tap search
+    static float LATE = 0.02f, INS = 0.012f, SAFE = 3, RES = 0.02f, TW = 0.03f, W1 = 40, S1 = 13, TC = 0.25f, GAP = 0.10f, HM = 1.5f, W3 = 10, T3 = 0.16f, HOME = 0.80f; static int N = 60;
+    private static final int MAX = 120, ST = 170; private final float[][] A = new float[MAX * 2][5], B = new float[MAX][5]; private final long[] key = new long[MAX * 2]; private final float[] need = new float[ST]; private final int[] wall = new int[ST];
+    private static float pen(float r) { return r < 0 ? 250 - 8 * r : r > 90 ? 0 : W1 * (float) Math.exp(-r / S1); }
+    private boolean plan(double t, double now) {
+        float u = w / 540f, ga = g(), jv = v0(), half = HALF * w; double e = Math.max(t, now + lat), a = t, lastE = -9; float py = y, pv = vy;
+        for (int k = Math.max(0, tn - 6); k < tn; k++) { int i = k & 15; if (tS[i] == 3) continue; if (tS[i] == 1) { lastE = Math.max(lastE, tE[i]); continue; } double q = Math.min(e, Math.max(a, tE[i])); float d = (float) (q - a); py += pv * d + 0.5f * ga * d * d; pv = -jv; a = q; lastE = q; }
+        float d = (float) (e - a); py += pv * d + 0.5f * ga * d * d; pv += ga * d;
+        // where the box will be sideways at every step, and which spikes matter then
+        final float dt = 0.018f; float xx = x + dir * v * w * (float) (e - t), vv = v; int dd = dir, hits = 0, steps = 0; float lo = half, hi = w - half; if (xx > hi) { xx = 2 * hi - xx; dd = -1; hits = 1; } else if (xx < lo) { xx = 2 * lo - xx; dd = 1; hits = 1; }
+        int first = dir > 0 ? 1 : 0;                                                  // the wall ahead: 0 left, 1 right
+        for (int k = 0; k < ST; k++) {
+            vv += ACC * dt; xx += dd * vv * w * dt; if (xx > hi) { xx = 2 * hi - xx; dd = -1; hits++; } else if (xx < lo) { xx = 2 * lo - xx; dd = 1; hits++; }
+            float gl = xx - 2 * half + half, gr = w - xx - half; int near = gl < gr ? 0 : 1; float gap = Math.min(xx - half, w - half - xx) - 7 * u;                  // from the box's side to the wall (a bit less: it spins)
+            need[k] = gap < SPD * w ? half + SPH * w * (1 - Math.max(0, gap) / (SPD * w)) + 3 * u : 0; wall[k] = near; int visit = near == first ? (hits <= 1 ? 0 : 2) : 1; if (visit == 2) wall[k] = 2;
+            steps = k + 1; float leg = (w - 2 * half) / (vv * w); if (hits >= 2 && gap > SPD * w || k * dt > 2.6f || k * dt > 1.0f && hits >= 1 && leg < 0.25f && hits >= 4) break;
+        }
+        float zone = ceilY + ZONE * (floorY - ceilY), home = ceilY + HOME * (floorY - ceilY); int n = 1, cap = Math.min(N, MAX); float[] s = B[0]; s[0] = py; s[1] = pv; s[2] = (float) (e - lastE); s[3] = 0; s[4] = -1; float tc = TC, sq = 1 / (100 * u);
+        for (int k = 0; k < steps; k++) {
+            int m = 0; float nd = need[k]; float[] sp = wall[k] == 0 ? spL : spR; int ns = wall[k] == 0 ? nL : nR; boolean unknown = wall[k] == 2;
+            for (int i = 0; i < n; i++) { float[] p = B[i]; for (int act = 0; act < 2; act++) {
+                if (act == 1 && p[2] < GAP - 0.001f) break; float vv2 = p[1], sn = p[2], c = p[3]; if (act == 1) { vv2 = -jv; sn = 0; c += tc; }
+                float ny = p[0] + vv2 * dt + 0.5f * ga * dt * dt; vv2 += ga * dt; sn += dt; float below = floorY - half - ny, r = Math.min(ny - half - ceilY, below) / u; c += pen(r);
+                if (nd > 0) { if (unknown) { float z = (ny - zone - nd) / u; if (z < 30) c += 0.02f * (30 - Math.max(-60, z)); } else { float q = 1e9f; for (int j = 0; j < ns; j++) { float z = Math.abs(ny - sp[j]) - nd; if (z < q) q = z; } if (q < 1e8f) c += pen(q / u); } }
+                float hq = (ny - home) * sq; c += 0.05f * HM * hq * hq;
+                if (below > 0) { float tf = (-vv2 + (float) Math.sqrt(vv2 * vv2 + 2 * ga * below)) / ga; if (tf < T3) c += W3 * (1 - tf / T3) * (1 - tf / T3); }                                    // time left if the next tap got lost
+                float[] o = A[m]; o[0] = ny; o[1] = vv2; o[2] = sn; o[3] = c; o[4] = k == 0 ? act : p[4]; key[m] = (long) Float.floatToIntBits(c) << 32 | m; m++; } }
+            Arrays.sort(key, 0, m); n = 0;
+            for (int i = 0; i < m && n < cap; i++) { int id = (int) key[i]; float[] o = A[id]; boolean dup = false; for (int j = 0; j < n; j++) { float[] b = B[j]; float dy = b[0] - o[0], dv = b[1] - o[1]; if (dy < 2.5f * u && dy > -2.5f * u && dv < 28 * u && dv > -28 * u && (b[2] >= GAP) == (o[2] >= GAP)) { dup = true; break; } } if (dup) continue; float[] f = B[n]; B[n++] = o; A[id] = f; }
+        }
+        cost = B[0][3]; float r = Math.min(y - half - ceilY, floorY - half - y); room = r / u; return B[0][4] > 0.5f;
+    }
 }
