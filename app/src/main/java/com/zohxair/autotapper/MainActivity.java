@@ -43,6 +43,12 @@ public class MainActivity extends Activity {
         brick.setOnClickListener(v -> { mode = BrickService.class; begin(); });
         root.addView(brick);
 
+        Button chick = new Button(this);
+        chick.setText("Start Chicken Up Bot");
+        chick.setTextSize(18);
+        chick.setOnClickListener(v -> { mode = ChickService.class; begin(); });
+        root.addView(chick);
+
         Button ramp = new Button(this);
         ramp.setText("Start Ramp Roll Bot");
         ramp.setTextSize(18);
@@ -202,6 +208,10 @@ public class MainActivity extends Activity {
                 + "(always clearing the row about to cross the danger line), then drags to aim, checks the game's "
                 + "dotted aim line and nudges until it's spot on, and lets go. Don't touch the screen while it plays. "
                 + "Saves Download/brick_debug_….zip when a game ends.\n\n"
+                + "Chicken Up Bot\n"
+                + "Open Chicken Up, tap START on the panel, then keep your hands off the screen. It starts the round itself, finds the "
+                + "chicken and both walls in every frame, and searches the next 1.3 seconds of left and right taps for the safest way up. "
+                + "Use the practice round first. When a run ends the panel says why and saves Download/chicken_debug_….zip.\n\n"
                 + "Ramp Roll Bot\n"
                 + "Open Ramp Roll, tap START on the panel, then start the round and keep your hands off the screen. It touches "
                 + "\"Steer the car over the ramps\" by itself, tests how strongly the car follows a drag in the first second, and "

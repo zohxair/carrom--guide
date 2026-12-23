@@ -37,6 +37,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".CarService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".ChickService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".RampService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".AnchorService" android:exported="false"
