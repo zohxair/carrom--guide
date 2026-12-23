@@ -119,7 +119,7 @@ public class BrickService extends Service {
         if (img == null) return;
         try {
             if (!running) return;
-            if (resetReq) { resetReq = false; state = WAIT; shots = 0; lastBoardOk = 0; brain.topY = -1; lastBoard = ""; }
+            if (resetReq) { resetReq = false; state = WAIT; shots = 0; lastBoardOk = 0; brain.topY = -1; lastBoard = ""; wall.reset(); wallResult = null; wallPause = 0; }
             Image.Plane plane = img.getPlanes()[0];
             ByteBuffer buf = plane.getBuffer();
             buf.rewind();
@@ -178,7 +178,7 @@ public class BrickService extends Service {
     }
 
     private void step(long ft, long ms) {
-        if (brain.topY < 0 && !brain.layout()) { post("Waiting for Brick… (" + brain.why + ")"); idle(ft, ms); return; }
+        if (brain.topY < 0 && !brain.layout()) { if (dangerwall(ft)) return; post("This is the BRICK bot. No Brick game on the screen (" + brain.why + ")"); idle(ft, ms); return; }
         if (state == WAIT) {
             boolean ok = brain.layout() && brain.board();
             if (!ok) { stable = 0; idle(ft, ms); post("Watching… (" + brain.why + ")"); return; }
@@ -233,6 +233,21 @@ public class BrickService extends Service {
     }
 
     private float w2() { return brain.w / 2f; }
+
+    // The wrong button for Dangerwall? Then play Dangerwall right here.
+    private final DangerBrain wall = new DangerBrain(); private String wallResult; private double wallPause = 0;
+    private boolean dangerwall(long ft) {
+        double t = ft / 1e9; if (t < wallPause) return true;
+        wall.w = capW; wall.h = capH; wall.buf = px; wall.rs = brain.rs; wall.ps = brain.ps;
+        boolean tap = wall.onFrame(t, System.nanoTime() / 1e9 + 0.002);
+        if (tap && !TapAccessibility.tap(realW * 0.5f, realH * 0.74f, 10)) main.post(() -> status.setText("Tap FAILED: turn Auto Tapper on in Settings > Accessibility"));
+        if (wall.playing()) wallResult = null;
+        if (wall.playing() && t - wall.lastSeen > 1.2) {
+            wallResult = "Dangerwall · run over at about " + wall.bounces + " points (" + wall.lastWords() + ")"; brain.log(wall.log.toString()); brain.log(wallResult); saveRecording("Dangerwall game over"); wall.reset(); wallPause = t + 1; return true;
+        }
+        if (!wall.field) return false;
+        post(wall.playing() ? "Dangerwall · " + wall.bounces + " points" : wallResult != null ? wallResult : "This is Dangerwall, so I'm playing that. Start the round with one touch"); return true;
+    }
 
     private void idle(long ft, long ms) {
         if (lastBoardOk > 0 && ft - lastBoardOk > 10_000_000_000L && shots > 0) gameOver(ms);

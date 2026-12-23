@@ -23,26 +23,40 @@ public class DangerBrain {
     // ---- what it knows (pixels, seconds)
     float x, y, vy, v = 0.352f, kg = 3.35f, jump = 0.2074f, lat = 0.065f; int dir = 1, taps, lost, bounces, frames; double startT = -1, lastT = -1; float cost, room; String state = "";
     private final double[] tT = new double[16], tE = new double[16]; private final int[] tS = new int[16]; private int tn;     // taps: sent, expected to arrive, 0 on its way / 1 arrived / 3 lost
-    double lastSeen = -9; private double arrived = -9, lastBounce = -9, redT = -9; private int run, odd; private boolean twin; int twins; private float step; private float px1, py1; private double pt1; private final double[] fT = new double[80]; private final float[] fY = new float[80]; private int fn;
+    double lastSeen = -9; private double arrived = -9, lastBounce = -9, redT = -9; private int run, odd; private boolean twin; int twins; private double waitT = -9; private float step; private float px1, py1; private double pt1; private final double[] fT = new double[80]; private final float[] fY = new float[80]; private int fn;
     final StringBuilder log = new StringBuilder();
     synchronized void log(String s) { if (log.length() > 100_000) log.delete(0, 30_000); log.append(String.format(Locale.US, "%.3f ", lastT - Math.max(0, startT))).append(s).append('\n'); }
 
-    void reset() { seen = field = false; twin = false; twins = tn = taps = lost = bounces = frames = run = odd = fn = 0; startT = lastT = -1; lastSeen = arrived = lastBounce = redT = -9; v = 0.352f; ceilY = floorY = 0; nL = nR = 0; log.setLength(0); state = ""; }
+    void reset() { seen = field = false; twin = false; twins = tn = taps = lost = bounces = frames = run = odd = fn = 0; startT = lastT = -1; lastSeen = arrived = lastBounce = redT = lineT = waitT = -9; whiteMin = 247; topLine = bottomLine = false; v = 0.352f; ceilY = floorY = 0; nL = nR = 0; log.setLength(0); state = ""; }
     boolean playing() { return startT > 0; }
 
     // ------------------------------------------------------------------ eyes
-    private boolean red(int o) { int r = buf[o] & 255, g = buf[o + 1] & 255, b = buf[o + 2] & 255; return r > 140 && g < 125 && b < 140 && r > g + 60 && r > b + 40; }
-    private float redRow(int y) { int n = 0, k = 0; for (int xx = w / 40, o = y * rs + xx * ps; xx < w - w / 40; xx += 6, o += 6 * ps) { k++; if (red(o)) n++; } return n / (float) k; }
-    private boolean lineAt(float y) { for (int q = -3; q <= 3; q++) { int yy = Math.round(y) + q; if (yy >= 0 && yy < h && redRow(yy) > 0.5f) return true; } return false; }
-    /** The red lines at the top and bottom. Without both of them this isn't the game: no taps then. */
-    private boolean findField(double t) {
-        if (ceilY > 0 && lineAt(ceilY) && lineAt(floorY)) { redT = t; return true; }
-        if (ceilY > 0 && t - redT < 0.4) return true;
-        float a = 0, b = 0; for (int y = Math.round(0.10f * h); y < 0.45f * h; y++) if (redRow(y) > 0.6f) { a = y; while (redRow(y + 1) > 0.6f) y++; a = y; break; }
-        if (a > 0) for (int y = h - 2; y > 0.6f * h; y--) if (redRow(y) > 0.6f) { b = y; while (redRow(y - 1) > 0.6f) y--; b = y; break; }
-        if (a == 0 || b == 0) return false; ceilY = a; floorY = b; redT = t; return true;
+    private float br = 60, bg = 60, bb = 110, dr = 0.6f, dg = 0.6f, db = 0.5f; private int whiteMin = 247;               // the background colour, and the direction from it to white
+    private void background() {                                                       // the most common colour of the empty lower part
+        int[][] c = new int[3][64]; for (int i = 0; i < 64; i++) { int o = Math.round((0.60f + 0.045f * (i >> 3)) * h) * rs + Math.round((0.15f + 0.1f * (i & 7)) * w) * ps; for (int k = 0; k < 3; k++) c[k][i] = buf[o + k] & 255; }
+        for (int k = 0; k < 3; k++) Arrays.sort(c[k]); br = c[0][32]; bg = c[1][32]; bb = c[2][32]; float r = 255 - br, g = 255 - bg, b = 255 - bb, l = (float) Math.sqrt(r * r + g * g + b * b) + 1e-3f; dr = r / l; dg = g / l; db = b / l;
     }
-    private boolean white(int o) { return (buf[o] & 255) > 247 && (buf[o + 1] & 255) > 247 && (buf[o + 2] & 255) > 247; }
+    /** How colourful a pixel is compared with the background. White and the white trail are 0, whatever the colours of the day are; lines are 95 or more and spikes 140 or more. */
+    private float tint(int o) { float r = (buf[o] & 255) - br, g = (buf[o + 1] & 255) - bg, b = (buf[o + 2] & 255) - bb, a = r * dr + g * dg + b * db; return (float) Math.sqrt(Math.max(0, r * r + g * g + b * b - a * a)); }
+    private boolean spike(int o) { return tint(o) > 72; }
+    /** Share of a row that has a colour which the rows a bit above and below don't have. */
+    private float lineRow(int y) {
+        int q = Math.round(7 * w / 540f); if (y - q < 0 || y >= h) return 0; int n = 0, k = 0, up = -q * rs, dn = y + q < h ? q * rs : 0;
+        for (int xx = w / 40, o = y * rs + xx * ps; xx < w - w / 40; xx += 6, o += 6 * ps) { k++; float c = tint(o); if (c > 42 && c - tint(o + up) > 32 && (dn == 0 || c - tint(o + dn) > 32)) n++; } return n / (float) k;
+    }
+    private boolean lineAt(float y) { for (int q = 0; q <= 6; q++) { int yy = Math.round(y) + ((q & 1) == 0 ? q / 2 : -(q + 1) / 2); if (yy >= 0 && yy < h && lineRow(yy) > 0.45f) return true; } return false; }
+    boolean topLine, bottomLine; private double lineT = -9; private static final float FIELD = 1.5926f;                      // from line to line, in screen widths
+    /** The coloured lines at the top and bottom. Without them this isn't the game: no taps then. */
+    private boolean findField(double t) {
+        if (ceilY > 0 && (lineAt(ceilY) || lineAt(floorY))) { redT = t; return true; }
+        if (ceilY > 0 && t - redT < 0.4) return true;
+        background(); float a = 0, b = 0; for (int y = Math.round(0.10f * h); y < 0.45f * h; y++) if (lineRow(y) > 0.55f) { a = y; while (lineRow(y + 1) > 0.55f) y++; a = y; break; }
+        for (int y = h - 1; y > 0.6f * h; y--) if (lineRow(y) > 0.55f) { b = y; while (lineRow(y - 1) > 0.55f) y--; b = y; break; }
+        topLine = a > 0; bottomLine = b > 0; if (!topLine && !bottomLine) { lineT = -9; return false; } if (lineT < 0) lineT = t;
+        if (!topLine || !bottomLine) { if (t - lineT < 0.35) return false; if (topLine) b = Math.min(h - 3, a + FIELD * w); else a = b - FIELD * w; if (a < 0.08f * h || b < 0.6f * h) return false; }                     // one is enough: the distance is always the same
+        if (b - a < 1.2f * w) return false; ceilY = a; floorY = b; redT = t; log(String.format(Locale.US, "lines at %.0f %s and %.0f %s, background %.0f %.0f %.0f", a, topLine ? "seen" : "guessed", b, bottomLine ? "seen" : "guessed", br, bg, bb)); return true;
+    }
+    private boolean white(int o) { return (buf[o] & 255) > whiteMin && (buf[o + 1] & 255) > whiteMin && (buf[o + 2] & 255) > whiteMin; }
     private int[] integ = new int[1];
     /** The box: the only place where a whole square of white fits. */
     private boolean findBox(double t) {
@@ -64,7 +78,7 @@ public class DangerBrain {
     }
     private void findSpikes() {
         float u = w / 540f; for (int s = 0; s < 2; s++) {
-            float[] A = s == 0 ? spL : spR; int n = 0, st = -1, xc = s == 0 ? Math.round(5 * u) : w - 1 - Math.round(5 * u); int e = Math.round(floorY) - 4; for (int yy = Math.round(ceilY) + 5; yy <= e; yy++) { boolean r = yy < e && red(yy * rs + xc * ps); if (r) { if (st < 0) st = yy; } else if (st >= 0) { int len = yy - st; if (len > 5 * u && n < MAXS) { if (len > 75 * u) { A[n++] = st + 26 * u; if (n < MAXS) A[n++] = yy - 26 * u; } else A[n++] = (st + yy) / 2f; } st = -1; } }
+            float[] A = s == 0 ? spL : spR; int n = 0, st = -1, xc = s == 0 ? Math.round(5 * u) : w - 1 - Math.round(5 * u); int e = Math.round(floorY) - 4; for (int yy = Math.round(ceilY) + 5; yy <= e; yy++) { boolean r = yy < e && spike(yy * rs + xc * ps); if (r) { if (st < 0) st = yy; } else if (st >= 0) { int len = yy - st; if (len > 5 * u && n < MAXS && st - ceilY < 0.72f * (floorY - ceilY)) { if (len > 75 * u) { A[n++] = st + 26 * u; if (n < MAXS) A[n++] = yy - 26 * u; } else A[n++] = (st + yy) / 2f; } st = -1; } }
             if (s == 0) nL = n; else nR = n;
         }
     }
@@ -79,7 +93,8 @@ public class DangerBrain {
     boolean onFrame(double t, double now) {
         if (lastT >= 0 && t <= lastT) return false; float dt = lastT < 0 ? 0 : (float) Math.min(0.25, t - lastT), u = w / 540f; lastT = t; frames++; step = dt; seen = look(t);
         if (startT < 0) {                                                             // wait until the box flies
-            if (!field) { state = "open Dangerwall and start a round"; run = 0; return false; } if (!seen) { state = "waiting for the box"; run = 0; return false; }
+            if (!field) { state = "open Dangerwall and start a round (" + (topLine ? "no bottom line" : bottomLine ? "no top line" : "no lines") + " on the screen)"; run = 0; waitT = -9; return false; }
+            if (!seen) { state = "lines found, waiting for the white box"; run = 0; if (waitT < 0) waitT = t; whiteMin = t - waitT < 0.8 ? 247 : new int[]{247, 240, 232, 222}[(int) ((t - waitT) * 4) & 3]; return false; } waitT = t; if (whiteMin < 247) { int k = whiteMin; whiteMin = 247; if (!findBox(t)) { whiteMin = k; findBox(t); } }   // pure white if possible: that leaves out the trail
             if (run > 0) { float sx = (float) ((cx - px1) / (t - pt1)) / w; if (Math.abs(sx) > 0.15f && Math.abs(sx) < 4 && (run == 1 || sx * dir > 0)) { dir = sx > 0 ? 1 : -1; vy = (float) ((cy - py1) / (t - pt1)); v += (run == 1 ? 1 : 0.4f) * (Math.abs(sx) - v); run++; } else run = 1; } else run = 1;
             px1 = cx; py1 = cy; pt1 = t; x = cx; y = cy; if (run < 4) return false; startT = t; v = Math.max(0.3f, v); lastSeen = t; vy = Math.max(-1.5f * w, Math.min(1.5f * w, vy)); fn = 0; log(String.format(Locale.US, "box at %.0f,%.0f flying %s at %.2f, lines %.0f and %.0f", cx, cy, dir > 0 ? "right" : "left", v, ceilY, floorY));
         } else {

@@ -111,7 +111,9 @@ public class MainActivity extends Activity {
 
         Button danger = new Button(this);
         danger.setText("Start Dangerwall Bot");
-        danger.setTextSize(18);
+        danger.setTextSize(24);                                   // tonight's game: big and green
+        danger.setTextColor(android.graphics.Color.WHITE);
+        danger.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
         danger.setOnClickListener(v -> { mode = DangerService.class; begin(); });
         root.addView(danger, 0);
 
