@@ -39,7 +39,7 @@ import java.util.concurrent.locks.LockSupport;
  */
 public class CenterService extends Service {
     private static final int SCALE = 2;            // capture at half resolution
-    private static final String VERSION = "13.0";
+    private static final String VERSION = BuildConfig.VERSION_NAME;   // the same number on every panel
 
     private WindowManager wm;
     private float density;
@@ -252,7 +252,7 @@ public class CenterService extends Service {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        runBtn = button("START");
+        runBtn = button("START CENTER HIT");
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button test = button("TEST"), close = button("X"), earlier = button("EARLIER"), later = button("LATER");
         delayLabel = new TextView(this);
@@ -272,7 +272,7 @@ public class CenterService extends Service {
 
         runBtn.setOnClickListener(v -> {
             running = !running;
-            runBtn.setText(running ? "STOP" : "START");
+            runBtn.setText(running ? "STOP" : "START CENTER HIT");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { resetReq = true; status.setText("v" + VERSION + " · watching…"); }
             else { status.setText("Stopped · saved Download/center_debug zip"); saveRecording("stopped"); }

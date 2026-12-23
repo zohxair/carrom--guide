@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class ArrowService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.5";
+    private static final String VERSION = BuildConfig.VERSION_NAME;   // the same number on every panel
 
     private WindowManager wm;
     private float density;
@@ -231,7 +231,7 @@ public class ArrowService extends Service {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        runBtn = button("START");
+        runBtn = button("START ARROW WALL");
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button close = button("X");
         row.addView(runBtn); row.addView(close);
@@ -244,7 +244,7 @@ public class ArrowService extends Service {
         panel.addView(status);
         runBtn.setOnClickListener(v -> {
             running = !running;
-            runBtn.setText(running ? "STOP" : "START");
+            runBtn.setText(running ? "STOP" : "START ARROW WALL");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { resetReq = true; status.setText("v" + VERSION + " · watching…"); }
             else {

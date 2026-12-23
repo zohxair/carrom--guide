@@ -281,7 +281,7 @@ public class TowerService extends Service {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        runBtn = button("START");
+        runBtn = button("START TOWER STACK");
         runBtn.setTextSize(16);
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button close = button("X");
@@ -300,14 +300,14 @@ public class TowerService extends Service {
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
         status.setTextSize(12);
-        status.setText("Open Tower Stack, tap START, then start the round");
+        status.setText("v" + BuildConfig.VERSION_NAME + " · Open Tower Stack, tap START, then start the round");
         status.setMaxWidth((int) (210 * density));
         panel.addView(status);
         updateDelay();
 
         runBtn.setOnClickListener(v -> {
             running = !running;
-            runBtn.setText(running ? "STOP" : "START");
+            runBtn.setText(running ? "STOP" : "START TOWER STACK");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { brain.reset(); savedThisRound = false; notGameSince = 0; status.setText("Watching…"); }
             else {

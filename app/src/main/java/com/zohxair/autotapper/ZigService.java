@@ -166,7 +166,7 @@ public class ZigService extends Service {
         handle.setTextColor(Color.WHITE);
         handle.setTextSize(22);
         row.addView(handle);
-        runBtn = button("START");
+        runBtn = button("START ZIGZAG");
         runBtn.setTextSize(18);
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button close = button("X");
@@ -185,13 +185,13 @@ public class ZigService extends Service {
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
-        status.setText("Open ZigZag, tap START, then start the round");
+        status.setText("v" + BuildConfig.VERSION_NAME + " · Open ZigZag, tap START, then start the round");
         panel.addView(status);
         updateAdj();
 
         runBtn.setOnClickListener(v -> {
             running = !running;
-            runBtn.setText(running ? "STOP" : "START");
+            runBtn.setText(running ? "STOP" : "START ZIGZAG");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { brain.reset(); taps = 0; }
             else status.setText("Stopped");

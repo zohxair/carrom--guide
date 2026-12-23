@@ -186,6 +186,11 @@ public class MainActivity extends Activity {
         start.setTextSize(18);
         start.setOnClickListener(v -> { mode = TapperService.class; begin(); });
         root.addView(start);
+        TextView title = new TextView(this);                       // so it's clear which version is installed
+        title.setText("Auto Tapper v" + BuildConfig.VERSION_NAME);
+        title.setTextSize(16);
+        root.addView(title, 0);
+
 
         TextView t = new TextView(this);
         t.setTextSize(15);

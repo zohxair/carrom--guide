@@ -289,7 +289,7 @@ public class ReflexService extends Service {
         handle.setTextColor(Color.LTGRAY);
         handle.setTextSize(22);
         row.addView(handle);
-        runBtn = button("START");
+        runBtn = button("START COLOR REFLEX");
         runBtn.setTextSize(18);
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button speed = button("SPEED TEST");
@@ -299,14 +299,14 @@ public class ReflexService extends Service {
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
         status.setMaxWidth((int) (300 * density));
-        status.setText("Run SPEED TEST once. Then open Color Reflex, tap START, and start the round. · " + settingText());
+        status.setText("v" + BuildConfig.VERSION_NAME + " · Run SPEED TEST once. Then open Color Reflex, tap START, and start the round. · " + settingText());
         panel.addView(status);
 
         runBtn.setOnClickListener(v -> {
             if (testing) return;
             running = !running;
             ref = -1;
-            runBtn.setText(running ? "STOP" : "START");
+            runBtn.setText(running ? "STOP" : "START COLOR REFLEX");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             status.setText(running ? "Watching… " + settingText() : "Stopped");
         });

@@ -245,7 +245,7 @@ public class PianoService extends Service {
                     log(String.format(java.util.Locale.US, "%d RED (game over) red=%d", (ft - recStart) / 1_000_000L, redN));
                     saveRecording("red tile seen after " + taps + " taps");
                     main.post(() -> {
-                        runBtn.setText("START");
+                        runBtn.setText("START PIANO");
                         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
                         status.setText("Game over · " + taps + " taps · stopped");
                     });
@@ -335,7 +335,7 @@ public class PianoService extends Service {
         handle.setTextColor(Color.LTGRAY);
         handle.setTextSize(20);
         row.addView(handle);
-        runBtn = button("START");
+        runBtn = button("START PIANO");
         runBtn.setTextSize(16);
         runBtn.setBackgroundColor(Color.rgb(30, 140, 70));
         Button close = button("X");
@@ -346,12 +346,12 @@ public class PianoService extends Service {
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setMaxWidth((int) (200 * density));
-        status.setText("Tap START, then start Piano");
+        status.setText("v" + BuildConfig.VERSION_NAME + " · Tap START, then start Piano");
         panel.addView(status);
 
         runBtn.setOnClickListener(v0 -> {
             running = !running;
-            runBtn.setText(running ? "STOP" : "START");
+            runBtn.setText(running ? "STOP" : "START PIANO");
             runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70));
             if (running) { taps = 0; v = 0; prevTiles = null; pending.clear(); recN = 0; logN = 0; recStart = 0; status.setText("Waiting for the game screen…"); }
             else { status.setText("Stopped"); if (taps > 0) saveRecording("stopped by user after " + taps + " taps"); }

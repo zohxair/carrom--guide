@@ -6,14 +6,15 @@ android {
         applicationId 'com.zohxair.autotapper'
         minSdk 26
         targetSdk 34
-        versionCode 62
-        versionName '15.18'
+        versionCode 63
+        versionName '15.19'
     }
     signingConfigs {
         fixed { storeFile file('signing.jks'); storePassword 'android'; keyAlias 'app'; keyPassword 'android' }
     }
     // not debuggable: Android runs debuggable apps several times slower, and every bot lives on quick reactions
     buildTypes { debug { signingConfig signingConfigs.fixed; debuggable false } }
+    buildFeatures { buildConfig true }   // for the version number on the panels
     lint { checkReleaseBuilds false; abortOnError false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
