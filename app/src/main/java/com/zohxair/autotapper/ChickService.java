@@ -36,7 +36,7 @@ import java.util.Locale;
  */
 public class ChickService extends Service {
     private static final int SCALE = 2;
-    private static final String VERSION = "15.16";
+    private static final String VERSION = "15.17";
 
     private WindowManager wm;
     private float density;
@@ -55,11 +55,7 @@ public class ChickService extends Service {
     private int realW, realH, capW, capH;
     private float fingerY;
     private volatile boolean running = false, resetReq = false;
-    static class Brain extends ChickBrain {
-        byte[] px; int rs, ps;
-        @Override int px(int x, int y) { int o = y * rs + x * ps; return ((px[o] & 0xff) << 16) | ((px[o + 1] & 0xff) << 8) | (px[o + 2] & 0xff); }
-    }
-    private final Brain brain = new Brain();
+    private final ChickBrain brain = new ChickBrain(); private float msFrame;           // how long one picture takes to work through
     private byte[] px;
 
     // flight recorder
@@ -130,7 +126,7 @@ public class ChickService extends Service {
             // decide first on just the rows the bot reads; copy the rest only for the recorder
             int y0 = Math.min(n, (int) (capH * 0.10f) * rs);
             buf.position(y0); buf.get(px, y0, n - y0);
-            brain.px = px; brain.rs = rs; brain.ps = plane.getPixelStride();
+            brain.buf = px; brain.rs = rs; brain.ps = plane.getPixelStride();
             long now = System.nanoTime();
             long ft = img.getTimestamp();
             if (ft <= 0 || Math.abs(now - ft) > 500_000_000L) ft = now - 8_000_000L;
@@ -138,7 +134,7 @@ public class ChickService extends Service {
             double tn = ft / 1e9;
 
             if (tn < pauseUntil) return;
-            int act = brain.onFrame(tn, System.nanoTime() / 1e9 + 0.002);
+            long c0 = System.nanoTime(); int act = brain.onFrame(tn, c0 / 1e9 + 0.002); msFrame += 0.05f * ((System.nanoTime() - c0) / 1e6f - msFrame);
             if (act != ChickBrain.NONE && !TapAccessibility.tap(realW * (act == ChickBrain.LEFT ? 0.2f : 0.8f), fingerY, 10))
                 main.post(() -> status.setText("Touch FAILED: turn Auto Tapper on in Settings > Accessibility"));
 
@@ -154,7 +150,7 @@ public class ChickService extends Service {
 
     private String line() {
         if (!playing) return "v" + VERSION + " · waiting for the chicken";
-        return String.format(Locale.US, "v%s · ~%.0f m · %d taps · delay %.0f ms%s", VERSION, metres(), brain.taps, brain.lat * 1000, brain.lost > 0 ? " · " + brain.lost + " lost" : "");
+        return String.format(Locale.US, "v%s · ~%.0f m · %.1f m/s · delay %.0f ms · %.1f ms%s", VERSION, metres(), metres() / Math.max(1, brain.lastT - brain.startT), brain.lat * 1000, msFrame, brain.lost > 0 ? " · " + brain.lost + " lost" : "");
     }
     private double metres() { return brain.climbed / (ChickBrain.METRE * capW); }
 
@@ -175,12 +171,12 @@ public class ChickService extends Service {
     // last seconds of what the bot saw and wanted, for the debug zip
     private static final int TN = 420; private final float[][] tele = new float[TN][]; private int teleN = 0;
     private void note(double t, int act) {
-        float[] f = tele[teleN % TN]; if (f == null) f = tele[teleN % TN] = new float[18]; teleN++;
+        float[] f = tele[teleN % TN]; if (f == null) f = tele[teleN % TN] = new float[19]; teleN++;
         f[0] = (float) (t - brain.startT); f[1] = brain.x; f[2] = brain.vx; f[3] = brain.vy; f[4] = brain.cx; f[5] = brain.cy; f[6] = brain.face; f[7] = act; f[8] = brain.lat; f[9] = brain.cost; f[10] = brain.clear; f[11] = brain.width;
-        f[12] = brain.lost; f[13] = brain.obstacles; f[14] = brain.seen ? 1 : 0; f[15] = brain.top; f[16] = brain.gRef; f[17] = (float) metres();
+        f[12] = brain.lost; f[13] = brain.obstacles; f[14] = brain.seen ? 1 : 0; f[15] = brain.top; f[16] = brain.gRef; f[17] = (float) metres(); f[18] = msFrame;
     }
     private String teleText() {
-        StringBuilder b = new StringBuilder("\nt, x, vx, vy, seenX, seenY, face, action, delay, cost, room, width, lost, obstacles, seen, top, green, metres\n");
+        StringBuilder b = new StringBuilder("\nt, x, vx, vy, seenX, seenY, face, action, delay, cost, room, width, lost, obstacles, seen, top, green, metres, ms\n");
         for (int i = Math.max(0, teleN - TN); i < teleN; i++) { float[] f = tele[i % TN]; for (int k = 0; k < f.length; k++) b.append(k > 0 ? "," : "").append(String.format(Locale.US, k == 0 || k == 8 ? "%.3f" : k > 11 && k < 17 || k == 6 || k == 7 ? "%.0f" : "%.1f", f[k])); b.append('\n'); }
         return b.toString();
     }
