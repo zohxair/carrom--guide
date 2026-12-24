@@ -144,19 +144,23 @@ public class ParcelService extends Service {
 
             if (brain.lock) note(tn);
             if (test != null && test.done) testOver();
-            else if (test == null && brain.over && !wasOver) roundOver();
-            wasOver = brain.over;
+            else if (test == null) {
+                if (brain.ends != ends) { ends = brain.ends; endN = brain.endN; endT = tn; }
+                if (endT > 0 && tn - endT > 2.6) {                                       // was that really the end? After a hiccup, or in the next free round, the bot is long playing again
+                    endT = -1; if (brain.lock && !brain.over) carry = endN + carry >= 5 ? carry + endN : 0; else { roundOver(carry + endN); carry = 0; }
+                }
+            }
             if (SystemClock.uptimeMillis() - lastUi >= 150) post(line());
             if (rec || saveSoon) { buf.position(0); buf.get(px, 0, y0); if (y1 < n) { buf.position(y1); buf.get(px, y1, n - y1); } record(ft); if (saveSoon) { saveSoon = false; saveRecording("no free rounds"); } }
         } finally {
             img.close();
         }
     }
-    private boolean wasOver;
+    private int ends, endN, carry; private double endT = -1;
 
     /** START or TEST was pressed. */
     private void begin() {
-        brain.reset(); teleN = 0; wasOver = false; test = null; tapHandler.post(() -> queue.clear()); synchronized (went) { went.clear(); }
+        brain.reset(); teleN = 0; ends = brain.ends; endT = -1; carry = 0; test = null; tapHandler.post(() -> queue.clear()); synchronized (went) { went.clear(); }
         brain.limit = Integer.MAX_VALUE; brain.maxAhead = 6; brain.burst = 0; brain.strict = false; brain.freshOnly = false; brain.learn = true; brain.hands = !testing; checked = false;
         brain.level = Math.max(0, Math.min(1, prefs.getInt("level", 1))); brain.lat = prefs.getFloat("delay", brain.lat);      // starts with safe swipes in any case and gets quicker by itself
         int top = prefs.getInt("top", ParcelBrain.LEVEL.length - 1); for (int i = top + 1; i < ParcelBrain.LEVEL.length; i++) brain.blocked[i] = true;           // lengths that failed in the test stay out
@@ -168,7 +172,7 @@ public class ParcelService extends Service {
         if (testing && test == null) return v + brain.state;
         if (test != null) return v + test.state;
         if (!brain.lock) return v + (last != null ? last + "\n" : "") + brain.state;
-        return String.format(Locale.US, "%s%d sorted · %.1f per second · delay %.0f ms · %.1f ms%s", v, brain.conf, brain.v / (80.7f * brain.s), brain.lat * 1000, msFrame, brain.retries > 0 ? " · " + brain.retries + " repeated" : "");
+        return String.format(Locale.US, "%s%d sorted · %.1f per second · delay %.0f ms · %.1f ms%s", v, carry + brain.conf, brain.v / (80.7f * brain.s), brain.lat * 1000, msFrame, brain.retries > 0 ? " · " + brain.retries + " repeated" : "");
     }
     private String last;
 
@@ -178,8 +182,8 @@ public class ParcelService extends Service {
         saveRecording("test"); test = null; stopFrom("v" + VERSION + " · " + m);
     }
 
-    private void roundOver() {
-        final int n = brain.conf; brain.log(String.format(Locale.US, "ROUND OVER: %d sorted, %d sent, %.1f per second, %d repeated, %d risky, delay %.3f, swipes of %d ms, good %s bad %s", n, brain.sent, brain.v / (80.7f * brain.s), brain.retries, brain.risky, brain.lat, ParcelBrain.LEVEL[brain.level][0], java.util.Arrays.toString(brain.good), java.util.Arrays.toString(brain.bad)));
+    private void roundOver(final int n) {
+        brain.log(String.format(Locale.US, "ROUND OVER: %d sorted, %d sent, %.1f per second, %d repeated, %d risky, delay %.3f, swipes of %d ms, good %s bad %s", n, brain.sent, brain.v / (80.7f * brain.s), brain.retries, brain.risky, brain.lat, ParcelBrain.LEVEL[brain.level][0], java.util.Arrays.toString(brain.good), java.util.Arrays.toString(brain.bad)));
         last = n + " sorted in the last round"; saveRecording("round over");
         if (n >= 5) stopFrom(String.format(Locale.US, "v%s · Round over: about %d sorted, %.1f per second at the end\n(details saved in Download/parcel_debug)", VERSION, n, brain.v / (80.7f * brain.s)));      // that one counted: hands off now
     }

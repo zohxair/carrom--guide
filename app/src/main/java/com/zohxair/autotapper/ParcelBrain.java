@@ -24,7 +24,7 @@ class ParcelBrain {
     private static final float PITCH = 80.7f, SPAWN = 92, END = 548, READ = 98;       // from the chutes' upper edge; edge = where a parcel's bright top meets its dark front
 
     void reset() {
-        field = lock = over = false; fieldT = layT = -9; layN = 0; chute[0] = RED; chute[1] = YELLOW; chute[2] = BLUE; chN = 0; log.setLength(0); state = "open Parcel Panic"; emptyN = 0; startRound(); lost = 0; retries = 0; nq = 0; risky = 0; Arrays.fill(good, 0); Arrays.fill(bad, 0); Arrays.fill(blocked, false);
+        field = lock = over = false; fieldT = layT = -9; layN = 0; chute[0] = RED; chute[1] = YELLOW; chute[2] = BLUE; chN = 0; log.setLength(0); state = "open Parcel Panic"; emptyN = 0; startRound(); lost = 0; retries = 0; nq = 0; risky = 0; Arrays.fill(good, 0); Arrays.fill(bad, 0); Arrays.fill(blocked, false); Arrays.fill(notBefore, 0); Arrays.fill(fails, 0); vi = 0;
     }
     private void startRound() {
         lock = false; over = false; back = 0; conf = sent = 0; Arrays.fill(id, -1); v = 0; still = 0; movedT = -1; np = 0; tgt = -1; tgtT = -9; noFit = 0; emptied = 0; Arrays.fill(flT, -9); overdue = 0; best = 0;
@@ -90,10 +90,14 @@ class ParcelBrain {
         if (tot < 13 * s) return 0; int b = n1 >= n2 && n1 >= n3 ? 1 : n2 >= n3 ? 2 : 3, m = b == 1 ? n1 : b == 2 ? n2 : n3; if (emp >= 0.9f * tot) return -1; if (m < 0.88f * tot) return 0;
         int out = 0; for (int q = 27; q <= 30; q++) { int y = (int) Math.round(E + q * s); if (y >= ya && y < yb && (c[y] & 3) == b && c[y] < 8) out++; } if (out > 1) return 0; out = 0; for (int q = 38; q <= 41; q++) { int y = (int) Math.round(E - q * s); if (y >= ya && y < yb && (c[y] & 3) == b && c[y] < 8) out++; } return out > 1 ? 0 : b;
     }
-    /** How many sides of the white bracket stand around this place (0 to 2). */
-    private int bracket(double E) {
-        int a = Math.max(ya - Math.round(14 * s), (int) Math.round(E - 10 * s)), b = Math.min(h - 3, (int) Math.round(E + 29 * s)), L = 0, R = 0, n = b - a + 1; if (n < 18 * s) return 0;
-        for (int y = a; y <= b; y++) { if (white(y, cx - 34f * s)) L++; if (white(y, cx + 34f * s)) R++; } return (L > 0.8f * n ? 1 : 0) + (R > 0.8f * n ? 1 : 0);
+    /** Where the white bracket stands, given as the place in the comb of the parcel inside it, or -1. Its two sides end 35.4 px below that place, even at the start of the belt, where the parcel itself is drawn lower. Flying parcels hide one side at most for a moment. */
+    private float findBracket(float expected) {
+        float a = side(cx - 34f * s), b = side(cx + 34f * s); if (a > 0 && b > 0) return Math.abs(a - b) < 3 * s ? (a + b) / 2 : expected > 0 ? Math.abs(a - expected) < Math.abs(b - expected) ? a : b : -1; return a > 0 ? a : b;
+    }
+    private float side(float x) {
+        int y0 = Math.max(2, ya - Math.round(6 * s)), y1 = Math.min(h - 3, Math.round(yc + (END + 40) * s)), st = -1, miss = 0, end = -1; float r = -1; for (int y = y0; y <= y1; y++) {
+            boolean q = y < y1 && white(y, x); if (q) { if (st < 0) st = y; end = y; miss = 0; } else if (st >= 0 && (++miss > 2 || y == y1)) { int len = end - st + 1; if (len >= (st <= ya + 3 * s ? 14 : 40) * s && len <= 56 * s) r = end + 1 - 35.4f * s + 0.4f; st = -1; miss = 0; } }
+        return r;
     }
     private boolean white(int y, float x) { int c = Math.round(x - 0.5f); for (int q = -3, o = y * rs + (c - 3) * ps; q <= 3; q++, o += ps) { int r = buf[o] & 255, g = buf[o + 1] & 255, b = buf[o + 2] & 255, mn = Math.min(r, Math.min(g, b)); if (mn > 130 && Math.max(r, Math.max(g, b)) - mn < 45) return true; } return false; }
 
@@ -107,6 +111,9 @@ class ParcelBrain {
     double startT; private float pitch() { return PITCH * s; }
     private int slot(int k) { int i = k & M - 1; if (id[i] != k) { id[i] = k; Arrays.fill(vote[i], 0); col[i] = 0; tSend[i] = -9; } return i; }
     double place(int k) { return E0 - pitch() * k; }
+    /** The first 22 px below the chute are drawn squeezed together: a new parcel appears 9.3 px lower than its place in the comb. */
+    private double seen(double E) { double d = E - ySpawn(); return d < 22.4 * s ? ySpawn() + 9.34 * s + 0.583 * d : E; }
+    private double comb(double y) { double d = y - ySpawn(); return d < 22.4 * s ? ySpawn() + (d - 9.34 * s) / 0.583 : y; }
     int colour(int k) { int i = k & M - 1; return id[i] == k ? col[i] : 0; }
     float yEnd() { return yc + END * s; }
     float ySpawn() { return yc + SPAWN * s; }
@@ -127,29 +134,30 @@ class ParcelBrain {
     void onFrame(double t, double now) {
         nq = 0; flush = false; frames++; double before = lastT; lastT = t; if (before >= 0 && t <= before) return;
         if (!layout(t)) { state = "open Parcel Panic"; emptyN = 0; return; }
-        strips(); ne = 0; edges(cl, vl); edges(cr, vr); boolean none = bare(); if (!none) bareT = t;
+        strips(); ne = 0; edges(cl, vl); edges(cr, vr); bE = findBracket(lock ? (float) place(conf) : -1); bc = 0; if (bE > 0) { float z = (float) seen(bE); for (int i = 0; i < ne; i++) if (Math.abs(eY[i] - z) < 2.4f * s && (!lock || tgt < 0 || colour(tgt) == 0 || colour(tgt) == eC[i])) { if (z == bE) bE = eY[i]; bc = eC[i]; break; } } boolean none = bare(); if (!none) bareT = t;
         if (over) {
             state = "round over"; if (none) { if (++emptyN >= 3) startRound(); return; } emptyN = 0;
             // there's no bracket after the end of a round. So if it's there and the belt moves on, that was only a hiccup
-            int b = -1; for (int i = 0; i < ne; i++) if ((b < 0 || eY[i] > eY[b]) && bracket(eY[i]) == 2) b = i; if (b < 0) { back = 0; return; }
-            if (back == 0 || eY[b] < backY - 2 * s) { back = 1; backY = eY[b]; return; } if (eY[b] < backY + 1.5f * s || ++back < 3) return;
-            log(String.format(Locale.US, "the belt moves again, on with parcel %d", conf)); over = false; back = 0; sent = conf; flush = true; Arrays.fill(id, -1); E0 = eY[b] + pitch() * conf; movedT = t; tgt = conf; tgtT = t; bareT = t; noFit = 0; overdue = 0; ready = 2; read(t); keep(); return;
+            if (bE < 0) { back = 0; return; }
+            if (back == 0 || bE < backY - 2 * s) { back = 1; backY = bE; return; } if (bE < backY + 1.5f * s || ++back < 3) return;
+            log(String.format(Locale.US, "the belt moves again, on with parcel %d", conf)); over = false; back = 0; sent = conf; flush = true; Arrays.fill(id, -1); E0 = bE + pitch() * conf; movedT = t; tgt = conf; tgtT = t; bareT = t; noFit = 0; overdue = 0; ready = 2; read(t); keep(); return;
         }
         if (!lock) { seek(t, now); return; }
-        if (none && t - bareT > 0.12 + 1.35 * pitch() / Math.max(60 * s, v)) { over = true; emptyN = 3; log(String.format(Locale.US, "no new parcels: %d sorted, %d sent", conf, sent)); return; }      // one comes every 80.7 px, unless the round is over
+        if (none && t - bareT > 0.12 + 1.35 * pitch() / Math.max(60 * s, v)) { end(t); emptyN = 3; log(String.format(Locale.US, "no new parcels: %d sorted, %d sent", conf, sent)); return; }      // one comes every 80.7 px, unless the round is over
         follow(t); if (over || !lock) return; read(t); decide(t, now); keep();
         state = String.format(Locale.US, "%d sorted · %.1f per second", conf, v / pitch());
     }
+    String dump() { StringBuilder b = new StringBuilder(); for (int i = 0; i < ne; i++) b.append(String.format(Locale.US, "%.2f%c%s%d ", eY[i], NAME.charAt(eC[i]), eF[i] ? "" : "'", eY[i] == bE ? 1 : 0)); b.append(String.format(Locale.US, " bracket %.2f", bE)); return b.toString(); }
+    int ends, endN; private void end(double t) { over = true; ends++; endN = conf; }
     private void keep() { np = 0; for (int i = 0; i < ne; i++) pY[np++] = eY[i]; }
     private boolean bare() { int n = 0; for (int y = ya; y < yb; y++) if (cl[y] != 0 && cl[y] < 8 && y < yc + 480 * s) n++; return n < 12 * s; }
 
     /** Finds the parcel with the bracket and starts the numbering there. */
     private void seek(double t, double now) {
         state = freshOnly ? "waiting for a new round" : "waiting for the first parcel"; if (bare()) { emptyN++; np = 0; return; } boolean fresh = emptyN >= 3;
-        int b = -1; for (int i = 0; i < ne; i++) if ((b < 0 || eY[i] > eY[b]) && bracket(eY[i]) == 2) b = i;
-        if (b < 0) { if (ne > 1) emptyN = 0; keep(); return; } if (freshOnly && !(fresh && eY[b] < ySpawn() + 45 * s)) { state = "waiting for a new round"; emptyN = 0; return; }
+        if (bE < 0 || bc == 0) { if (ne > 1 && bE < 0) emptyN = 0; keep(); return; } if (freshOnly && !(fresh && bE < ySpawn() + 45 * s)) { state = "waiting for a new round"; emptyN = 0; return; }
         // the same parcel a moment ago gives the speed
-        startRound(); lock = true; E0 = eY[b]; movedT = t; startT = t; v = 108 * s; vKnown = eY[b] < ySpawn() + 24 * s; vN = 0; ready = vKnown ? 0 : 10; log(String.format(Locale.US, "first parcel at %.1f", E0)); read(t); keep(); state = "go";
+        float at = bE; startRound(); lock = true; E0 = at; movedT = t; startT = t; v = 108 * s; vKnown = at < ySpawn() + 24 * s; vN = 0; ready = vKnown ? 0 : 10; log(String.format(Locale.US, "first parcel at %.1f", E0)); read(t); keep(); state = "go";
     }
     private int back; private float backY; private boolean vKnown; private int ready;                                          // pictures to wait before the first swipe
 
@@ -158,17 +166,20 @@ class ParcelBrain {
         double dt = t - movedT; float P = pitch(), mv = (float) (v * dt);
         // the same picture again (or the belt stands still)?
         int same = 0; for (int i = 0; i < ne; i++) for (int j = 0; j < np; j++) if (Math.abs(eY[i] - pY[j]) < 0.3f) { same++; break; }
-        if (ne > 0 && same == ne && mv > 0.7f) { still++; if (dt > 0.5) { over = true; emptyN = 0; log(String.format(Locale.US, "the belt stopped: %d sorted, %d sent, bracket on %d", conf, sent, tgt)); } hold = true; return; }
+        if (ne > 0 && same == ne && mv > 0.7f) { still++; if (dt > 0.5) { end(t); emptyN = 0; log(String.format(Locale.US, "the belt stopped: %d sorted, %d sent, bracket on %d", conf, sent, tgt)); } hold = true; return; }
         hold = false; still = 0; live += Math.min(dt, 0.04); double Ep = E0 + mv + 2.3f * s * dt * dt; boolean gap = dt > 0.045;
         // the parcel with the bracket is certainly on the belt, flying ones never have it
-        int bi = -1; for (int i = 0; i < ne; i++) if ((bi < 0 || eY[i] > eY[bi]) && bracket(eY[i]) == 2) bi = i;
-        float r = 0; boolean got = false;
-        if (bi >= 0) {
-            double bestD = 1e9; int bk = -1; for (int k = conf; k <= sent; k++) { int c = colour(k); if (c != 0 && c != eC[bi]) continue; double d = eY[bi] + P * k - Ep; double q = Math.abs(d) - (gap && fits(eY[bi] + P * k) ? P : 0); if (q < bestD) { bestD = q; bk = k; } }
-            if (bk >= 0) { double d = eY[bi] + P * bk - Ep; if (Math.abs(d) < (vKnown ? 0.12f * P + 0.15f * mv : 0.4f * P)) { r = (float) d; got = true; noFit = 0; } else if (gap && (conf == sent || fits(eY[bi] + P * bk)) || ++noFit >= 3) { log(String.format(Locale.US, "belt found again: moved %.0f px in %.0f ms (expected %.0f), bracket on %d", Ep + d - E0, dt * 1000, mv, bk)); E0 = Ep + d; movedT = t; noFit = 0; return; } }
+        float r = 0; boolean got = false; double yb = bE;
+        if (bE > 0) {
+            if (vi > 0 && (dt >= 0.045 || yb < by[vi - 1 & 7] - 0.9f || yb > by[vi - 1 & 7] + 0.8f * P || bt[vi - 1 & 7] != movedT)) vi = 0; bt[vi & 7] = t; by[vi & 7] = (float) yb; vi++;
+            if (vi >= 7 && bE < yc + 470 * s) { int o = vi - 7 & 7; float m = (float) ((yb - by[o]) / (t - bt[o])); if (Math.abs(m - v) > 0.16f * v + 16 * s) { log(String.format(Locale.US, "speed is %.0f, not %.0f", m, v)); v = m; vKnown = true; vN = 0; vi = 0; E0 = yb + P * Math.rint((Ep - yb) / P); Ep = E0; } }
+        }
+        if (bE > 0) {
+            double bestD = 1e9; int bk = -1; for (int k = conf; k <= sent; k++) { int c = colour(k); if (c != 0 && bc != 0 && c != bc) continue; double d = yb + P * k - Ep; double q = Math.abs(d) - (gap && fits(yb + P * k) ? P : 0); if (q < bestD) { bestD = q; bk = k; } }
+            if (bk >= 0) { double d = yb + P * bk - Ep; if (Math.abs(d) < (vKnown ? 0.12f * P + 0.15f * mv : 0.4f * P)) { r = (float) d; got = true; noFit = 0; } else if (gap && (conf == sent || fits(yb + P * bk)) || ++noFit >= 3) { log(String.format(Locale.US, "belt found again: moved %.0f px in %.0f ms (expected %.0f), bracket on %d", Ep + d - E0, dt * 1000, mv, bk)); E0 = Ep + d; movedT = t; noFit = 0; return; } }
         }
         if (!got) {                                                                      // no bracket to be seen: parcels whose colour is known and that sit about where they should
-            int n = 0; float gate = vKnown ? (3 + 0.1f * mv) * s : 0.3f * P; for (int i = 0; i < ne && n < res.length; i++) { if (!eF[i]) continue; double k = Math.rint((Ep - eY[i]) / P); float q = (float) (eY[i] - (Ep - P * k)); if (Math.abs(q) < gate && k >= conf && k <= (Ep - ySpawn()) / P + 1 && (colour((int) k) == eC[i] || colour((int) k) == 0 && !vKnown)) res[n++] = q; }
+            int n = 0; float gate = vKnown ? (3 + 0.1f * mv) * s : 0.3f * P; for (int i = 0; i < ne && n < res.length; i++) { if (!eF[i]) continue; double y = comb(eY[i]), k = Math.rint((Ep - y) / P); float q = (float) (y - (Ep - P * k)); if (Math.abs(q) < gate && k >= conf && k <= (Ep - ySpawn()) / P + 1 && (colour((int) k) == eC[i] || colour((int) k) == 0 && !vKnown)) res[n++] = q; }
             if (n > 0) { Arrays.sort(res, 0, n); r = (n & 1) == 1 ? res[n / 2] : (res[n / 2 - 1] + res[n / 2]) / 2; got = true; }
         }
         if (got && !vKnown) { E0 = Ep + r; if (dt > 0.004) { if (vN == 0) vSum = 0; vSum += (float) (v + r / dt); if (++vN >= 9) { v = Math.max(20 * s, vSum / vN); vKnown = true; vN = 0; } } }
@@ -177,21 +188,22 @@ class ParcelBrain {
         movedT = t;
     }
     /** Do the colours that are already known fit if parcel 0 is at b? */
-    private boolean fits(double b) { float P = pitch(); int ok = 0, bad = 0; for (int j = 0; j < ne; j++) { if (!eF[j]) continue; double kk = Math.rint((b - eY[j]) / P); if (Math.abs(eY[j] - (b - P * kk)) > 2.5f * s) continue; int c = colour((int) kk); if (c == 0) continue; if (c == eC[j]) ok++; else bad++; } return ok >= 2 && bad == 0; }
+    private boolean fits(double b) { float P = pitch(); int ok = 0, bad = 0; for (int j = 0; j < ne; j++) { if (!eF[j]) continue; double y = comb(eY[j]), kk = Math.rint((b - y) / P); if (Math.abs(y - (b - P * kk)) > 2.5f * s) continue; int c = colour((int) kk); if (c == 0) continue; if (c == eC[j]) ok++; else bad++; } return ok >= 2 && bad == 0; }
+    private final float[] by = new float[8]; private final double[] bt = new double[8]; private int vi;
     private final float[] res = new float[64]; private int vN; private float vSum; private boolean hold;
 
     /** Collects the colours of all parcels on the belt and finds the bracket. */
     private void read(double t) {
         if (hold) return; float P = pitch(); int top = (int) Math.floor((E0 - ySpawn() + 1.5f * s) / P);
         for (int k = conf; k <= top && k < conf + 12; k++) {
-            double E = place(k); if (E > yEnd() + 6 * s) continue; int i = slot(k), hid = covered(E, t), a = (hid & 1) != 0 ? 0 : at(E, cl), b = (hid & 2) != 0 ? 0 : at(E, cr); if (a > 0 && b > 0 ? a == b : (a > 0) != (b > 0) && a >= 0 && b >= 0) { if (a > 0) vote[i][a]++; if (b > 0) vote[i][b]++; }     // both sides must agree, unless one is hidden
+            double E = place(k); if (E > yEnd() + 6 * s) continue; int i = slot(k), hid = covered(E, t), a = (hid & 1) != 0 ? 0 : at(seen(E), cl), b = (hid & 2) != 0 ? 0 : at(seen(E), cr); if (a > 0 && b > 0 ? a == b : (a > 0) != (b > 0) && a >= 0 && b >= 0) { if (a > 0) vote[i][a]++; if (b > 0) vote[i][b]++; }     // both sides must agree, unless one is hidden
             int m = 1; for (int q = 2; q <= 3; q++) if (vote[i][q] > vote[i][m]) m = q; int o = 0; for (int q = 1; q <= 3; q++) if (q != m) o = Math.max(o, vote[i][q]); int need = v > 420 * s ? 4 : 6; byte was = col[i];
             col[i] = (byte) (vote[i][m] >= need && vote[i][m] >= 3 * o + 1 ? m : 0); if (was != 0 && col[i] != was && k >= sent) log("parcel " + k + ": " + NAME.charAt(was) + " became " + NAME.charAt(col[i]) + " " + Arrays.toString(vote[i]));
         }
-        int g = -1, gb = 0; for (int k = conf; k <= Math.min(top, sent + 1); k++) { int b = bracket(place(k)); if (b > gb) { gb = b; g = k; } } if (g >= 0) { if (gb == 2 || g == tgt || g == cand) { tgt = g; tgtT = t; } cand = g; } else { tgt = -1; cand = -1; }
+        int g = -1; if (bE > 0) { double k = Math.rint((E0 - bE) / P); if (Math.abs(bE - (E0 - P * k)) < 0.2f * P && k >= conf && k <= sent + 1) g = (int) k; } if (g >= 0) { tgt = g; tgtT = t; } else tgt = -1;
         newest = top;
     }
-    private int cand = -1, newest; private double bareT = -9;
+    private float bE = -1; private int bc, newest; private double bareT = -9;
     /** Which sides of this place may be hidden by a parcel on its way to a chute (1 left, 2 right)? The flights were measured in the recording. */
     private int covered(double E, double t) {
         int hid = 0; for (int j = 0; j < flT.length; j++) { double f = (t - flT[j]) * 60; if (f < -0.5 || f > 13) continue; double far = Math.max(0.6, (flY[j] - (yc + 40 * s)) / (166 * s)), up = f < 0 ? 0 : (22 * f - 0.55 * f * f) * far * s; if (Math.abs(flY[j] - up - E) > 36 * s) continue;
@@ -202,8 +214,8 @@ class ParcelBrain {
         float P = pitch(); if (hold) return;
         // ---- which swipes have landed? ----
         int c0 = conf; if (tgt > conf) { if (tgt > sent) { log("bracket on " + tgt + " but only " + sent + " sent"); sent = tgt; } done(tgt, t); }
-        else if (tgt < 0 && sent > conf && t - tSend[conf & M - 1] > 0.03) { double E = place(conf); int a = at(E, cl), b = at(E, cr), c = colour(conf); if ((a < 0 || b < 0) && a != c && b != c) { if (++emptied >= 2) done(conf + 1, t); } else emptied = 0; } else emptied = 0;
-        if (place(conf) > yEnd() + 10 * s) { over = true; emptyN = 0; log("parcel " + conf + " fell off the end"); return; }
+        else if (tgt < 0 && sent > conf && t - tSend[conf & M - 1] > 0.03) { double E = seen(place(conf)); int a = at(E, cl), b = at(E, cr), c = colour(conf); if ((a < 0 || b < 0) && a != c && b != c) { if (++emptied >= 2) done(conf + 1, t); } else emptied = 0; } else emptied = 0;
+        if (place(conf) > yEnd() + 10 * s) { end(t); emptyN = 0; log("parcel " + conf + " fell off the end"); return; }
         // ---- a swipe that never arrived? (a frozen game hasn't lost anything yet, so only time with a moving belt counts) ----
         int fly = sent - conf; if (fly > 0 && tgt == conf) {
             double last = tSend[sent - 1 & M - 1], left = (yEnd() - place(conf)) / Math.max(30, v), wait = Math.max(lat + 5 * latDev + 0.055, Math.min(0.55, 0.3 * left)); if (last > 0 && now - last > wait && live - liveAt[sent - 1 & M - 1] > wait) { if (++overdue >= 2) { lost += fly; retries++; failed(conf); log(String.format(Locale.US, "%d swipe(s) lost at parcel %d after %.0f ms, again", fly, conf, (now - last) * 1000)); if (limit == Integer.MAX_VALUE) { sent = conf; flush = true; fly = 0; } overdue = 0; } } else overdue = 0;
@@ -220,9 +232,9 @@ class ParcelBrain {
         }
     }
     // How long a swipe takes and the pause after it (ms). It starts slow and safe and gets shorter while a lost swipe does no harm yet.
-    static final int[][] LEVEL = {{45, 14}, {30, 12}, {18, 9}, {10, 7}}; int level = 1; boolean learn = true, strict; final int[] good = new int[LEVEL.length], bad = new int[LEVEL.length]; final boolean[] blocked = new boolean[LEVEL.length]; private final byte[] lv = new byte[M];
-    private void worked(int k) { int l = lv[k & M - 1]; good[l]++; if (learn && l == level && good[l] >= 22 && bad[l] <= 0.02f * good[l] && l + 1 < LEVEL.length && !blocked[l + 1] && v < 520 * s) { level++; log("swipes of " + LEVEL[level][0] + " ms from now on"); } }
-    private void failed(int k) { int l = lv[k & M - 1]; bad[l]++; if (learn && l > 0 && (good[l] < 22 || bad[l] > 0.03f * good[l] + 1)) { blocked[l] = true; if (level >= l) { level = l - 1; log("swipes of " + LEVEL[l][0] + " ms aren't reliable, back to " + LEVEL[level][0]); } } }
+    static final int[][] LEVEL = {{45, 14}, {30, 12}, {18, 9}, {10, 7}}; int level = 1; boolean learn = true, strict; final int[] good = new int[LEVEL.length], bad = new int[LEVEL.length]; final boolean[] blocked = new boolean[LEVEL.length]; private final byte[] lv = new byte[M]; private final int[] notBefore = new int[LEVEL.length], fails = new int[LEVEL.length];
+    private void worked(int k) { int l = lv[k & M - 1]; good[l]++; if (learn && l == level && good[l] >= 22 && bad[l] <= 0.02f * good[l] && l + 1 < LEVEL.length && !blocked[l + 1] && conf >= notBefore[l + 1] && v < 520 * s) { level++; good[level] = bad[level] = 0; log("swipes of " + LEVEL[level][0] + " ms from now on"); } }
+    private void failed(int k) { int l = lv[k & M - 1]; bad[l]++; if (learn && l > 0 && (good[l] < 22 || bad[l] > 0.03f * good[l] + 1)) { notBefore[l] = conf + (60 << Math.min(5, fails[l]++)); if (level >= l) { level = l - 1; log("swipes of " + LEVEL[l][0] + " ms aren't reliable, back to " + LEVEL[level][0]); } } }
     boolean fast; int risky;                                                                                                                          // risky: swipes sent before the one of another colour in front was confirmed
     double lastDone = -9; private double live; private final double[] liveAt = new double[M];                                                          // live: time that passed while the belt was moving
     /** Everything before number k is sorted. */
