@@ -135,9 +135,9 @@ public class ParcelService extends Service {
             synchronized (went) { for (double[] w : went) brain.sentAt((int) w[0], w[1]); went.clear(); }
             long c0 = System.nanoTime(); double dn = c0 / 1e9 + 0.001;
             brain.onFrame(tn, dn); if (test != null) test.onFrame(tn, dn);
-            if (testing && test == null && brain.field && !checked) {                    // are these rounds really free?
-                checked = true; float q = ParcelTest.pill(brain); brain.log(String.format(Locale.US, "'Counts from 5 Pts': %.2f%s", q, trusted ? ", the player says it's free" : ""));
-                if (q > 0.5f || trusted) { test = new ParcelTest(brain); brain.hands = true; } else { needPill = true; saveSoon = true; stopFrom("v" + VERSION + " · I can't see 'Counts from 5 Pts', so I won't risk your try. If these rounds are free anyway (practice), press TEST again."); }
+            if (testing && test == null && brain.field && tn > nextLook) {               // are these rounds really free?
+                nextLook = tn + 0.3; float q = trusted ? 1 : ParcelTest.pill(brain); looks++; brain.log(String.format(Locale.US, "'Counts from 5 Pts': %.2f%s", q, trusted ? ", the player says it's free" : ""));
+                if (q > 0.5f || trusted) { test = new ParcelTest(brain); brain.hands = true; } else if (looks >= 8) { needPill = true; saveSoon = true; stopFrom("v" + VERSION + " · I can't see 'Counts from 5 Pts', so I won't risk your try. If these rounds are free anyway (practice), press TEST again."); }
             }
             if (brain.flush || brain.nq > 0 || test != null && test.wrongDir >= 0) order(test != null ? test.wrongDir : -1);
             msFrame += 0.05f * ((System.nanoTime() - c0) / 1e6f - msFrame);
@@ -150,7 +150,7 @@ public class ParcelService extends Service {
                     endT = -1; if (brain.lock && !brain.over) carry = endN + carry >= 5 ? carry + endN : 0; else { roundOver(carry + endN); carry = 0; }
                 }
             }
-            if (SystemClock.uptimeMillis() - lastUi >= 150) post(line());
+            if (running && SystemClock.uptimeMillis() - lastUi >= 150) post(line());
             if (rec || saveSoon) { buf.position(0); buf.get(px, 0, y0); if (y1 < n) { buf.position(y1); buf.get(px, y1, n - y1); } record(ft); if (saveSoon) { saveSoon = false; saveRecording("no free rounds"); } }
         } finally {
             img.close();
@@ -161,11 +161,11 @@ public class ParcelService extends Service {
     /** START or TEST was pressed. */
     private void begin() {
         brain.reset(); teleN = 0; ends = brain.ends; endT = -1; carry = 0; test = null; tapHandler.post(() -> queue.clear()); synchronized (went) { went.clear(); }
-        brain.limit = Integer.MAX_VALUE; brain.maxAhead = 6; brain.burst = 0; brain.strict = false; brain.freshOnly = false; brain.learn = true; brain.hands = !testing; checked = false;
+        brain.limit = Integer.MAX_VALUE; brain.maxAhead = 6; brain.burst = 0; brain.strict = false; brain.freshOnly = false; brain.learn = true; brain.hands = !testing; looks = 0; nextLook = 0;
         brain.level = Math.max(0, Math.min(1, prefs.getInt("level", 1))); brain.lat = prefs.getFloat("delay", brain.lat);      // starts with safe swipes in any case and gets quicker by itself
         int top = prefs.getInt("top", ParcelBrain.LEVEL.length - 1); for (int i = top + 1; i < ParcelBrain.LEVEL.length; i++) brain.blocked[i] = true;           // lengths that failed in the test stay out
     }
-    private boolean checked, saveSoon;
+    private boolean saveSoon; private int looks; private double nextLook;
 
     private String line() {
         String v = "v" + VERSION + " · ";
@@ -310,7 +310,7 @@ public class ParcelService extends Service {
         status.setText("v" + VERSION + " · open Parcel Panic. While it says 'Counts from 5 Pts', press TEST first");
         panel.addView(status); buttons();
         testBtn.setOnClickListener(v -> { if (running) { stopByHand(); return; } if (needPill) { trusted = true; needPill = false; } testing = true; last = null; resetReq = true; running = true; buttons(); status.setText("v" + VERSION + " · looking…"); });
-        runBtn.setOnClickListener(v -> { if (running) { stopByHand(); return; } testing = false; last = null; resetReq = true; running = true; buttons(); status.setText("v" + VERSION + " · watching…"); });
+        runBtn.setOnClickListener(v -> { if (running) { stopByHand(); return; } testing = needPill = trusted = false; last = null; resetReq = true; running = true; buttons(); status.setText("v" + VERSION + " · watching…"); });
         close.setOnClickListener(v -> { if (running) saveRecording("closed"); running = false; stopSelf(); });
         panelLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,

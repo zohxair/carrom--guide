@@ -26,6 +26,8 @@ class ParcelBrain {
     void reset() {
         field = lock = over = false; fieldT = layT = -9; layN = 0; chute[0] = RED; chute[1] = YELLOW; chute[2] = BLUE; chN = 0; log.setLength(0); state = "open Parcel Panic"; emptyN = 0; startRound(); lost = 0; retries = 0; nq = 0; risky = 0; Arrays.fill(good, 0); Arrays.fill(bad, 0); Arrays.fill(blocked, false); Arrays.fill(notBefore, 0); Arrays.fill(fails, 0); vi = 0;
     }
+    /** Forget the round that's running. */
+    void drop() { startRound(); emptyN = 0; }
     private void startRound() {
         lock = false; over = false; back = 0; conf = sent = 0; Arrays.fill(id, -1); v = 0; still = 0; movedT = -1; np = 0; tgt = -1; tgtT = -9; noFit = 0; emptied = 0; Arrays.fill(flT, -9); overdue = 0; best = 0;
     }
@@ -92,11 +94,13 @@ class ParcelBrain {
     }
     /** Where the white bracket stands, given as the place in the comb of the parcel inside it, or -1. Its two sides end 35.4 px below that place, even at the start of the belt, where the parcel itself is drawn lower. Flying parcels hide one side at most for a moment. */
     private float findBracket(float expected) {
-        float a = side(cx - 34f * s), b = side(cx + 34f * s); if (a > 0 && b > 0) return Math.abs(a - b) < 3 * s ? (a + b) / 2 : expected > 0 ? Math.abs(a - expected) < Math.abs(b - expected) ? a : b : -1; return a > 0 ? a : b;
+        full = false; float a = side(cx - 34f * s); boolean fa = full; full = false; float b = side(cx + 34f * s); boolean fb = full; sure = fa || fb;
+        if (a > 0 && b > 0) { if (Math.abs(a - b) < 3 * s) { sure = true; return (a + b) / 2; } if (fa != fb) return fa ? a : b; sure = false; return expected > 0 && Math.abs(a - expected) > Math.abs(b - expected) ? b : a; } return a > 0 ? a : b;
     }
+    private boolean full, sure;                                                       // sure: a whole side, or both of them, can be seen (a flying parcel can hide the lower end)
     private float side(float x) {
         int y0 = Math.max(2, ya - Math.round(6 * s)), y1 = Math.min(h - 3, Math.round(yc + (END + 40) * s)), st = -1, miss = 0, end = -1; float r = -1; for (int y = y0; y <= y1; y++) {
-            boolean q = y < y1 && white(y, x); if (q) { if (st < 0) st = y; end = y; miss = 0; } else if (st >= 0 && (++miss > 2 || y == y1)) { int len = end - st + 1; if (len >= (st <= ya + 3 * s ? 14 : 40) * s && len <= 56 * s) r = end + 1 - 35.4f * s + 0.4f; st = -1; miss = 0; } }
+            boolean q = y < y1 && white(y, x); if (q) { if (st < 0) st = y; end = y; miss = 0; } else if (st >= 0 && (++miss > 2 || y == y1)) { int len = end - st + 1; if (len >= (st <= ya + 3 * s ? 14 : 40) * s && len <= 56 * s) { r = end + 1 - 35.4f * s + 0.4f; full = len >= 46 * s; } st = -1; miss = 0; } }
         return r;
     }
     private boolean white(int y, float x) { int c = Math.round(x - 0.5f); for (int q = -3, o = y * rs + (c - 3) * ps; q <= 3; q++, o += ps) { int r = buf[o] & 255, g = buf[o + 1] & 255, b = buf[o + 2] & 255, mn = Math.min(r, Math.min(g, b)); if (mn > 130 && Math.max(r, Math.max(g, b)) - mn < 45) return true; } return false; }
@@ -134,7 +138,7 @@ class ParcelBrain {
     void onFrame(double t, double now) {
         nq = 0; flush = false; frames++; double before = lastT; lastT = t; if (before >= 0 && t <= before) return;
         if (!layout(t)) { state = "open Parcel Panic"; emptyN = 0; return; }
-        strips(); ne = 0; edges(cl, vl); edges(cr, vr); bE = findBracket(lock ? (float) place(conf) : -1); bc = 0; if (bE > 0) { float z = (float) seen(bE); for (int i = 0; i < ne; i++) if (Math.abs(eY[i] - z) < 2.4f * s && (!lock || tgt < 0 || colour(tgt) == 0 || colour(tgt) == eC[i])) { if (z == bE) bE = eY[i]; bc = eC[i]; break; } } boolean none = bare(); if (!none) bareT = t;
+        strips(); ne = 0; edges(cl, vl); edges(cr, vr); bE = findBracket(lock ? (float) place(conf) : -1); bc = 0; if (bE > 0) { float z = (float) seen(bE); for (int i = 0; i < ne; i++) if (Math.abs(eY[i] - z) < 2.4f * s && (!lock || tgt < 0 || colour(tgt) == 0 || colour(tgt) == eC[i])) { if (z == bE) bE = eY[i]; bc = eC[i]; break; } if (!sure) { boolean fit = false; if (lock) for (int k = conf; k <= sent; k++) if (Math.abs(bE - (place(k) + (movedT > 0 ? v * (t - movedT) : 0))) < 5 * s) fit = true; if (!fit) bE = -1; } } boolean none = bare(); if (!none) bareT = t;
         if (over) {
             state = "round over"; if (none) { if (++emptyN >= 3) startRound(); return; } emptyN = 0;
             // there's no bracket after the end of a round. So if it's there and the belt moves on, that was only a hiccup
@@ -172,7 +176,7 @@ class ParcelBrain {
         float r = 0; boolean got = false; double yb = bE;
         if (bE > 0) {
             if (vi > 0 && (dt >= 0.045 || yb < by[vi - 1 & 7] - 0.9f || yb > by[vi - 1 & 7] + 0.8f * P || bt[vi - 1 & 7] != movedT)) vi = 0; bt[vi & 7] = t; by[vi & 7] = (float) yb; vi++;
-            if (vi >= 7 && bE < yc + 470 * s) { int o = vi - 7 & 7; float m = (float) ((yb - by[o]) / (t - bt[o])); if (Math.abs(m - v) > 0.16f * v + 16 * s) { log(String.format(Locale.US, "speed is %.0f, not %.0f", m, v)); v = m; vKnown = true; vN = 0; vi = 0; E0 = yb + P * Math.rint((Ep - yb) / P); Ep = E0; } }
+            if (!sure) vi = 0; if (vi >= 7 && bE < yc + 470 * s) { int o = vi - 7 & 7; float m = (float) ((yb - by[o]) / (t - bt[o])); if (Math.abs(m - v) > 0.16f * v + 16 * s) { log(String.format(Locale.US, "speed is %.0f, not %.0f", m, v)); v = m; vKnown = true; vN = 0; vi = 0; E0 = yb + P * Math.rint((Ep - yb) / P); Ep = E0; } }
         }
         if (bE > 0) {
             double bestD = 1e9; int bk = -1; for (int k = conf; k <= sent; k++) { int c = colour(k); if (c != 0 && bc != 0 && c != bc) continue; double d = yb + P * k - Ep; double q = Math.abs(d) - (gap && fits(yb + P * k) ? P : 0); if (q < bestD) { bestD = q; bk = k; } }
@@ -218,12 +222,12 @@ class ParcelBrain {
         if (place(conf) > yEnd() + 10 * s) { end(t); emptyN = 0; log("parcel " + conf + " fell off the end"); return; }
         // ---- a swipe that never arrived? (a frozen game hasn't lost anything yet, so only time with a moving belt counts) ----
         int fly = sent - conf; if (fly > 0 && tgt == conf) {
-            double last = tSend[sent - 1 & M - 1], left = (yEnd() - place(conf)) / Math.max(30, v), wait = Math.max(lat + 5 * latDev + 0.055, Math.min(0.55, 0.3 * left)); if (last > 0 && now - last > wait && live - liveAt[sent - 1 & M - 1] > wait) { if (++overdue >= 2) { lost += fly; retries++; failed(conf); log(String.format(Locale.US, "%d swipe(s) lost at parcel %d after %.0f ms, again", fly, conf, (now - last) * 1000)); if (limit == Integer.MAX_VALUE) { sent = conf; flush = true; fly = 0; } overdue = 0; } } else overdue = 0;
+            double last = tSend[sent - 1 & M - 1], left = (yEnd() - sendY[sent - 1 & M - 1]) / Math.max(30, v), wait = Math.max(lat + 5 * latDev + 0.055, Math.min(0.55, 0.45 * left)); if (last > 0 && now - last > wait && live - liveAt[sent - 1 & M - 1] > wait) { if (++overdue >= 2) { lost += fly; retries++; failed(conf); log(String.format(Locale.US, "%d swipe(s) lost at parcel %d after %.0f ms, again", fly, conf, (now - last) * 1000)); if (limit == Integer.MAX_VALUE) { sent = conf; flush = true; fly = 0; } overdue = 0; } } else overdue = 0;
         } else overdue = 0;
         // ---- next swipes ----
         if (!hands || !vKnown || ready > 0 && --ready >= 0) return; double p = (place(conf) - ySpawn()) / ((END - SPAWN) * s), every = P / Math.max(30, v), cycle = lat + 0.02;
         // Parcels of the same colour in a row can go out together: if a swipe gets lost, no other one hits a wrong parcel. Different colours only overlap when there's no time to wait for the bracket.
-        int ahead; if (every > cycle / 1.35) ahead = p < 0.55 ? 1 : p < 0.66 ? 2 : p < 0.76 ? 3 : 5; else ahead = p < 0.36 ? 1 : p < 0.46 ? 2 : p < 0.56 ? 3 : p < 0.66 ? 4 : 7; ahead = Math.min(ahead, maxAhead); fast = every <= cycle / 1.35;
+        double left = (yEnd() - place(conf)) / Math.max(30, v); int ahead; if (every > cycle / 1.35) ahead = left > cycle + 0.05 ? 1 : left > cycle ? 2 : 3; else ahead = p < 0.36 ? 1 : p < 0.46 ? 2 : p < 0.56 ? 3 : p < 0.66 ? 4 : 7; ahead = Math.min(ahead, maxAhead); fast = every <= cycle / 1.35;
         if (burst > 1 && sent < burst) { boolean all = true; for (int k = conf; k < burst; k++) if (colour(k) == 0) all = false; if (!all || tgt != conf) return; ahead = burst; }
         while (sent <= newest && sent < limit && nq < QM && sent - conf < 9) {
             int i = slot(sent), n = sent - conf; if (col[i] == 0) break; boolean same = !strict; for (int k = conf; k < sent; k++) if (colour(k) != col[i]) same = false;
