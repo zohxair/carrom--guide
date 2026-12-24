@@ -116,11 +116,16 @@ public class MainActivity extends Activity {
         root.addView(danger, 0);
         Button parcel = new Button(this);
         parcel.setText("Start Parcel Panic Bot");
-        parcel.setTextSize(24);                                   // tonight's game: big and green
-        parcel.setTextColor(android.graphics.Color.WHITE);
-        parcel.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        parcel.setTextSize(18);
         parcel.setOnClickListener(v -> { mode = ParcelService.class; begin(); });
         root.addView(parcel, 0);
+        Button paint = new Button(this);
+        paint.setText("Start Paint Rush Bot");
+        paint.setTextSize(24);                                    // tonight's game: big and green
+        paint.setTextColor(android.graphics.Color.WHITE);
+        paint.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        paint.setOnClickListener(v -> { mode = PaintService.class; begin(); });
+        root.addView(paint, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -273,6 +278,12 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Paint Rush Bot\n"
+                + "Open Paint Rush and press START on the panel once both colours are on the screen (Practice mode first: "
+                + "it's free, and what the bot learns about your phone there it keeps for the real round). It reads the right "
+                + "colour, puts both sliders on the right place with one touch each, and reads the next colour off the match "
+                + "bar before the sliders wake up again. Don't touch the screen. It stops by itself when the time is up. "
+                + "Saves Download/paint_debug_….zip.\n\n"
                 + "Parcel Panic Bot\n"
                 + "Open Parcel Panic. While the pill at the top says 'Counts from 5 Pts', rounds under 5 points are free: press "
                 + "TEST first. It sorts exactly 4 parcels per round, measures the delay and how quick swipes can be, ends each "

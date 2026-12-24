@@ -80,6 +80,23 @@ public class TapAccessibility extends AccessibilityService {
         } catch (RuntimeException e) { return false; }
     }
 
+    /** Several strokes in one gesture, each with its own start and length (at the same time = several fingers). First sideways, then up or down. */
+    static boolean strokes(float[] x0, float[] y0, float[] x1, float[] y1, long[] at, long[] ms, int n) {
+        TapAccessibility svc = instance;
+        if (svc == null || n <= 0) return false;
+        try {
+            GestureDescription.Builder b = new GestureDescription.Builder();
+            for (int k = 0; k < n && k < 10; k++) {
+                Path p = new Path();
+                p.moveTo(cx(x0[k]), cy(y0[k]));
+                if (x0[k] != x1[k]) p.lineTo(cx(x1[k]), cy(y0[k]));
+                if (y0[k] != y1[k]) p.lineTo(cx(x1[k]), cy(y1[k]));
+                b.addStroke(new GestureDescription.StrokeDescription(p, Math.max(0, at[k]), Math.max(1, ms[k])));
+            }
+            return svc.dispatchGesture(b.build(), null, null);
+        } catch (RuntimeException e) { return false; }
+    }
+
     /** Shorter presses register sooner in games that react when the finger lifts. */
     static boolean tap(float x, float y, long pressMs) {
         if (instance == null) return false;
