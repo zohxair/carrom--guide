@@ -111,11 +111,16 @@ public class MainActivity extends Activity {
 
         Button danger = new Button(this);
         danger.setText("Start Dangerwall Bot");
-        danger.setTextSize(24);                                   // tonight's game: big and green
-        danger.setTextColor(android.graphics.Color.WHITE);
-        danger.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        danger.setTextSize(18);
         danger.setOnClickListener(v -> { mode = DangerService.class; begin(); });
         root.addView(danger, 0);
+        Button parcel = new Button(this);
+        parcel.setText("Start Parcel Panic Bot");
+        parcel.setTextSize(24);                                   // tonight's game: big and green
+        parcel.setTextColor(android.graphics.Color.WHITE);
+        parcel.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        parcel.setOnClickListener(v -> { mode = ParcelService.class; begin(); });
+        root.addView(parcel, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -268,6 +273,12 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Parcel Panic Bot\n"
+                + "Open Parcel Panic. While the pill at the top says 'Counts from 5 Pts', rounds under 5 points are free: press "
+                + "TEST first. It sorts exactly 4 parcels per round, measures the delay and how quick swipes can be, ends each "
+                + "round itself and tells you if all is well (about 40 seconds). Then press PLAY and don't touch the screen. "
+                + "It knows every parcel's place on the belt, confirms every swipe by the white bracket and repeats lost ones. "
+                + "Saves Download/parcel_debug_….zip.\n\n"
                 + "Dangerwall Bot\n"
                 + "Open Dangerwall, tap START on the panel, then start the round with one touch. From then on don't "
                 + "touch the screen. It sees the box and every spike, searches the best taps past the next two walls "

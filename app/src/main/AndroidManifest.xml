@@ -59,6 +59,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TrampService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".ParcelService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".DangerService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".DobleService" android:exported="false"
