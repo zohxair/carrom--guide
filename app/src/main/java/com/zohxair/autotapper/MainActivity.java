@@ -281,7 +281,7 @@ public class MainActivity extends Activity {
                 + "Paint Rush Bot\n"
                 + "Open Paint Rush and press START on the panel once both colours are on the screen (Practice mode first: "
                 + "it's free, and what the bot learns about your phone there it keeps for the real round). It reads the right "
-                + "colour, puts both sliders on the right place with one touch each, and reads the next colour off the match "
+                + "colour, puts both sliders on the right place with a few very short taps, and reads the next colour off the match "
                 + "bar before the sliders wake up again. Don't touch the screen. It stops by itself when the time is up. "
                 + "Saves Download/paint_debug_….zip.\n\n"
                 + "Parcel Panic Bot\n"

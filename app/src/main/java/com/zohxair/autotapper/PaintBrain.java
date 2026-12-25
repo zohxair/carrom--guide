@@ -17,14 +17,17 @@ final class PaintBrain {
 
     // ---------- what to do ----------
     /** A gesture: stroke k starts sAt[k] seconds after orderAt (absolute, seconds) and lasts sMs[k]. Places in picture pixels. */
-    boolean order; double orderAt; int nS; final float[] sx0 = new float[2], sy0 = new float[2], sx1 = new float[2], sy1 = new float[2]; final double[] sAt = new double[2]; final int[] sMs = new int[2];
+    boolean order; double orderAt; int nS; final float[] sx0 = new float[20], sy0 = new float[20], sx1 = new float[20], sy1 = new float[20]; final double[] sAt = new double[20]; final int[] sMs = new int[20];
+    int maxStrokes = 10;                // the phone takes no more than this in one gesture
 
     // ---------- learned while playing (kept for the next round) ----------
-    float delta = -0.008f;              // when the finger lands, measured from the first picture with bright sliders
-    float dur = 34;                     // how long a tap is held, ms
+    float dur = 8;                      // how long a tap is held, ms
+    float span = 0.098f;                // how long a row of taps goes on
+    float single = 0.006f;              // when a lone touch lands after waking up (only for sliders that don't like rows of taps)
+    float adv = 0.080f;                 // the row of taps starts this long before the first picture with bright sliders is due (tap → visible, and a bit)
     float grey = 0.412f, flip = 0.317f; // sliders grey → bright, sliders grey → new tile
-    float lift = 0.230f;                // finger lifted → sliders grey
-    float pipe = 0.035f;                // tap → visible
+    float lift = 0.215f;                // knob seen moving → sliders grey
+    float pipe = 0.060f; boolean pipeKnown;   // tap → visible
     float mapM = 1; boolean mapKnown;   // finger place → knob place, seen from the middle of the slider
     int two = 0;                        // two knobs: 0 = two fingers at once, 1 = one after the other
     int style = 0;                      // 0 = tap, 1 = short pull onto the place, 2 = long press
@@ -46,7 +49,7 @@ final class PaintBrain {
 
     void reset() {
         lock = false; count = taps = ignored = noMatch = 0; firstT = -1; over = false; gone = -1; frames = 0; log.setLength(0); order = false; tapOut = false; turn = known = sent = wasDim = false; kh = kv = -1; nD = 0;
-        stable = 0; tU = lastUp = -9; vAlone = vBad = okN = 0; okDur = 999; okDelta = 9; greyLv = 0; hOff = 0; vOff = 0; vSeen = false; dFloor = -0.060f; durFloor = 14; misses = 0; tDim = -9; peak = 0; cand = 0; state = "looking for the game…"; ignT = -9; awakeT = -9; bestCycle = 9; sumCycle = 0; nCycle = 0; lastMatch = -9; fixH = fixV = 0;
+        stable = 0; tU = lastUp = -9; vAlone = vBad = okN = 0; okDur = 999; greyLv = 0; hOff = 0; vOff = 0; vSeen = false; durFloor = 8; spanFloor = 0.056f; misses = 0; late = 0.008f; nLate = 0; prevD = -9; nTrain = 0; tDim = -9; peak = 0; cand = 0; state = "looking for the game…"; awakeT = -9; bestCycle = 9; sumCycle = 0; nCycle = 0; lastMatch = -9; fixH = fixV = 0;
     }
 
     // ================= eyes =================
@@ -131,9 +134,10 @@ final class PaintBrain {
 
     private final int[] pre = new int[4000]; private float ring;
     /** Middle of the white ring in a slider row, or -1. */
-    private float knob(int y) {
+    private float knob(int y) { return knob(y, 185); }
+    private float knob(int y, int min) {
         int a = Math.max(0, Math.round(xl) - 3), b = Math.min(w - 1, Math.round(xr) + 3); pre[a] = 0;
-        for (int x = a; x <= b; x++) { int v = 0; for (int q = -2; q <= 2; q += 2) { at(x, y + q); v += mn; } pre[x + 1] = pre[x] + (v >= 3 * 185 ? 1 : 0); }
+        for (int x = a; x <= b; x++) { int v = 0; for (int q = -2; q <= 2; q += 2) { at(x, y + q); v += mn; } pre[x + 1] = pre[x] + (v >= 3 * min ? 1 : 0); }
         int th = Math.max(3, Math.round(0.017f * W)), ri = Math.round(r); float best = -1; int bc = -1;
         for (int c = Math.round(xl + r) - 5; c <= Math.round(xr - r) + 5; c++) {
             int l0 = Math.max(a, c - ri - 1), l1 = Math.max(a, c - ri + th), q0 = Math.min(b, c + ri - th), q1 = Math.min(b, c + ri + 1), i0 = Math.max(a, c - ri + th + 4), i1 = Math.min(b, c + ri - th - 4);
@@ -149,13 +153,13 @@ final class PaintBrain {
     private final float[] lv = new float[12];
     private void eyes() {
         // rainbow: there at all, bright or grey?
-        int n = 0, good = 0; float k0 = knob(hy), kn = k0 >= 0 ? k0 : kh;                  // (the knob may just have jumped)
+        int n = 0, good = 0; float k0 = knob(hy); boolean gr = k0 < 0; if (gr) k0 = knob(hy, 130); float kn = k0 >= 0 ? k0 : kh;                  // (the knob may just have jumped)
         for (int i = 0; i < 12; i++) {
             float g = (i + 0.5f) / 12, x = xl + g * W; if (kn >= 0 && Math.abs(x - kn) < r + 5) continue; mean(x, hy, 1, 2, 1); lv[n++] = mx; if (mx - mn >= 0.35f * mx && hd(hue(R, G, B), 360 * g) <= 30) good++;
         }
         java.util.Arrays.sort(lv, 0, n); level = n == 0 ? 0 : lv[n / 2] / refMx; vis = n >= 5 && good >= n - 3 && level > 0.3f; bright = vis && level >= 0.9f; dim = vis && level < 0.86f;
         if (!vis) return;
-        if (bright) { float b = knob(vy); if (k0 >= 0) kh = k0; if (b >= 0) kv = b; seen = k0 >= 0 && b >= 0; } else seen = false;
+        if (bright || dim && level > 0.5f) { float b = knob(vy, bright ? 185 : 130); if (gr && bright) k0 = -1; if (k0 >= 0) kh = k0; if (b >= 0) kv = b; seen = bright && k0 >= 0 && b >= 0; } else seen = false;
         mean(ta, ty, 4, 4, 2); ownFlat = spread <= 12; ownH = hue(R, G, B); ownV = mx / 2.55f; mean(tb, ty, 4, 4, 2); tgtFlat = spread <= 12 && mx - mn >= 0.4f * mx; tgtH = hue(R, G, B); tgtV = mx / 2.55f;
         endOk = false; fill = 0; if (!bar) return;
         int miss = 0, fe = Math.round(bx0); float u = W / 446, half = 5 * u;
@@ -181,7 +185,7 @@ final class PaintBrain {
 
     // ================= playing =================
     private boolean tapOut, turn, known, sent, wasDim; private float shown; private double tDim = -9, tD, tU = -9, lastUp = -9, sawMove; private float fingH, fingV, wantH, wantV, fromH, fromV, newH, newV, oldH, oldV, candH, candV, base, peak; private boolean useH, useV, timed; private int cand, stable, misses, nD; private float stH, stV;
-    private float dFloor = -0.060f, durFloor = 14; private double ignT = -9; private float ignOld; private boolean tileSaid;
+    private float durFloor = 8, spanFloor = 0.056f, late = 0.008f; private int nLate, nTrain; private double prevD = -9; private boolean tileSaid;
     float bestCycle = 9, sumCycle; int nCycle; private double lastMatch = -9;
 
     void onFrame(double tn, double now) {
@@ -227,11 +231,23 @@ final class PaintBrain {
         fromH = kh; fromV = kv; base = 1 - loss(dh, dv);
     }
 
+    /**
+     * One tap, or (timed) a row of short taps on the same place around the moment the sliders wake up: whatever lands before that is ignored by the
+     * game, the first one after it counts. So it doesn't matter how exactly that moment is known.
+     */
+    private boolean rows() { return style < 2 && !(near && (useH && close(wantH - fromH) || useV && close(wantV - fromV))); }
+    private boolean close(float way) { way = Math.abs(way); return way > 3 && way < r + 4; }
     private void send(double at, double now) {
-        nS = 0; pulled = false; int ms = Math.round(style == 2 ? Math.max(120, dur) : dur); double off = 0;
-        if (useV) { put(fingV = finger(wantV), finger(fromV), vy, 0, ms, Math.abs(wantV - fromV)); off = two == 1 ? (ms + 14) / 1000.0 : 0; }
-        if (useH) put(fingH = finger(wantH), finger(fromH), hy, off, useV && two == 0 ? ms + 5 : ms, Math.abs(wantH - fromH));
-        lastUp = tU; orderAt = Math.max(at, now + 0.002); order = true; tD = orderAt; tU = orderAt + sAt[nS - 1] + sMs[nS - 1] / 1000.0; tapOut = true; sawMove = -1; taps++;
+        nS = 0; pulled = false; nTrain = 1; double gap = 0; int ms = Math.round(style == 2 ? Math.max(120, dur) : count == 0 && !timed ? Math.max(24, dur) : dur); boolean both = useH && useV;
+        if (rows() && (timed || count > 0 || misses > 0)) {
+            gap = Math.max(0.014, (dur + 6) / 1000.0) * (both && two == 1 ? 2 : 1); int most = maxStrokes / (both ? 2 : 1); nTrain = Math.max(2, Math.min(most, (int) Math.ceil(span / gap))); if (nTrain == most) gap = Math.max(gap, Math.min(0.045, span / nTrain));
+        }
+        for (int k = 0; k < nTrain; k++) {
+            double off = k * gap;
+            if (useV) { put(fingV = finger(wantV), finger(fromV), vy, off, ms, Math.abs(wantV - fromV)); if (two == 1) off += (nTrain > 1 ? dur + 6 : ms + 14) / 1000.0; }
+            if (useH) put(fingH = finger(wantH), finger(fromH), hy, off, both && two == 0 ? ms + 2 : ms, Math.abs(wantH - fromH));
+        }
+        lastUp = tU; prevD = tapOut || misses > 0 ? tD : -9; orderAt = Math.max(at, now + 0.002); order = true; tD = orderAt; tU = orderAt + sAt[nS - 1] + sMs[nS - 1] / 1000.0; tapOut = true; sawMove = -1; taps++;
     }
     private void put(float x, float from, int y, double at, int ms, float way) {
         float u = W / 446, s = x, e = y; boolean pull = style == 1;
@@ -249,36 +265,41 @@ final class PaintBrain {
         note(String.format(Locale.US, "%.3f tap%s%s: knobs %.0f %.0f -> %.0f %.0f, held %.0f ms", t, useH ? " hue" : "", useV ? " bright" : "", fromH, fromV, wantH, wantV, dur));
     }
 
-    /** What came of the last tap? */
+    /** What came of the last touch? */
     private void check(double now) {
         if (t < tD + 0.004) return;
-        if (t > tU + 0.02) peak = Math.max(peak, fill);
         boolean mh = useH && Math.abs(kh - fromH) > 2.5f, mv = useV && Math.abs(kv - fromV) > 4.5f, expH = useH && Math.abs(wantH - fromH) > 7, expV = useV && Math.abs(wantV - fromV) > 9;
-        double land = pulled ? tU : tD;
-        if (sawMove < 0 && (mh || mv)) { sawMove = t; float p = (float) (t - land); if (p > 0.004f && p < 0.12f) pipe += 0.2f * (p - pipe); }
-        boolean rising = bar && t > tU && fill > Math.max(0.62f, base + 0.05f);
+        if (sawMove < 0 && (mh || mv)) {
+            sawMove = t; double land = pulled ? tU : tD; float p = (float) (t - land);
+            if (nTrain == 1 && !timed) {                                            // a single tap on wide awake sliders: that's how long the phone takes to show it
+                if (prevD > 0 && p < 0.55f * pipe) p = (float) (t - prevD);          // (it was the one before that has only just become visible)
+                if (p > 0.012f && p < 0.28f) { pipe = pipeKnown ? pipe + 0.3f * (p - pipe) : p; if (!pipeKnown) { pipeKnown = true; adv = pipe + 0.020f; } note(String.format(Locale.US, "%.3f seen after %.0f ms (average %.0f)", t, p * 1000, pipe * 1000)); }
+            } else if (nTrain > 1 && timed && awakeT > 0) {                                  // how long after waking up did a tap of the row count?
+                float l = (float) (t - awakeT); if (l < 0.12f) { late += 0.2f * (l - late); if (++nLate >= 4) { if (late > 0.013f) { adv += 0.003f; late -= 0.002f; } else if (late < 0.005f) adv -= 0.001f; adv = Math.max(0.03f, Math.min(0.22f, adv)); } }
+            }
+        }
+        if (sawMove > 0 ? t > sawMove + 0.03 : t > tU + pipe) peak = Math.max(peak, fill);
+        boolean rising = bar && t > tD + pipe && fill > Math.max(0.62f, base + 0.05f); double seenAt = sawMove > 0 ? sawMove : tU + pipe;
         if (rising) {                                                               // a match is coming, unless the finger only moved the knob and lifted before the game was listening
-            if (t > tU + lift + 0.085) { note(String.format(Locale.US, "%.3f the bar went up but nothing followed", t)); tapOut = false; misses++; noMatch++; if (timed) later(); }
+            if (t > seenAt + lift + 0.10) { note(String.format(Locale.US, "%.3f the bar went up but nothing followed", t)); tapOut = false; misses++; noMatch++; if (timed) adv = Math.max(0.03f, adv - 0.010f); }
             return;
         }
-        double hop = Math.max(0.044, pipe + 0.019);
         if (sawMove < 0 && (expH || expV)) {
-            if (t > land + hop + (timed ? 0 : 0.03)) lost(now);                    // the game took no notice of the finger
+            double wait = nTrain > 1 && timed ? tU + pipe + 0.030 : (pulled ? tD + dur / 1000 : tD) + (pipeKnown ? pipe + 0.050 : 0.30);
+            if (t > wait) lost();                                                   // the game took no notice of the finger
             return;
         }
-        double seq = two == 1 && useH && useV ? sAt[1] : 0;
+        double seq = two == 1 && useH && useV ? 0.02 + dur / 1000 : 0;
         if (sawMove > 0 && t > sawMove + 0.012 + seq) learnMap();
-        if (expH && expV && two == 0 && sawMove > 0 && mh != mv && t > sawMove + 0.05) { two = 1; note("only one of two fingers counted: one after the other from now on"); tapOut = false; misses++; return; }
-        if (t > tU + (bar && base < 0.7f ? pipe + 0.080 : lift + 0.07)) wrong();       // (close from the start: the bar can't tell, only the sliders turning grey does)
+        if (expH && expV && two == 0 && sawMove > 0 && mh != mv && t > sawMove + 0.07) { two = 1; note("only one of two fingers counted: one after the other from now on"); tapOut = false; misses++; return; }
+        if (t > Math.max(nTrain > 1 ? tU + pipe + 0.085 : 0, bar && base < 0.7f ? seenAt + dur / 1000 + 0.090 : seenAt + lift + 0.08)) wrong();       // (close from the start: the bar can't tell, only the sliders turning grey does)
     }
 
-    private void lost(double now) {
-        ignored++; misses++; tapOut = false; boolean early = timed && tD < awakeT + 0.06; note(String.format(Locale.US, "%.3f no reaction to the tap%s", t, awakeT > 0 ? String.format(Locale.US, " (landed %+.0f ms from waking up)", (tD - awakeT) * 1000) : ""));
-        if (early) { ignT = t; ignOld = delta; later(); }
+    private void lost() {
+        ignored++; misses++; tapOut = false; note(String.format(Locale.US, "%.3f no reaction to the touch%s", t, awakeT > 0 ? String.format(Locale.US, " (%+.0f..%+.0f ms from waking up, %.0f ms until it shows)", (tD - awakeT) * 1000, (tU - awakeT) * 1000, pipe * 1000) : ""));
+        if (timed) { if (!rows()) single = Math.min(0.06f, single + 0.012f); else { span = Math.max(span, 0.098f); if (tU < awakeT - 0.5 * pipe) adv = Math.max(0.03f, adv - 0.014f); } }
         else if (misses >= 2) { if (Math.abs(wantH - fromH) < r + 4 && useH && !near) { near = true; note("pulls the knob when it is close"); } else { style = (style + 1) % 3; note("tries another kind of touch: " + style); } }
     }
-    /** The finger came too early: a little later from now on. */
-    private void later() { dFloor = Math.min(0.02f, delta + 0.004f); delta = Math.min(0.06f, delta + 0.012f); calmN = 0; }
     private void wrong() {
         noMatch++; misses++; tapOut = false; float lo = loss(hd(ownH, tgtH), Math.abs(ownV - tgtV)); boolean placed = (!useH || Math.abs(kh - wantH) < 7) && (!useV || Math.abs(kv - wantV) < 10);
         note(String.format(Locale.US, "%.3f no match: likeness should be %.2f, knobs %.0f %.0f wanted %.0f %.0f, own %.0f/%.0f target %.0f/%.0f, bar %.2f, held %.0f", t, 1 - lo, kh, kv, wantH, wantV, ownH, ownV, tgtH, tgtV, fill, dur));
@@ -287,10 +308,10 @@ final class PaintBrain {
         else if (lo > 0.06f && misses == 1) lim = Math.max(0.04f, lo - 0.02f);
         else if (useV && !useH && vAlone == 0) { if (++vBad >= 2) note("lifting off the brightness slider doesn't count: always taps the colour slider as well"); }
         else if (misses == 3 || misses == 5) { style = style == 0 ? 1 : 0; note("tries another kind of touch: " + style); }
-        else if (timed && dur >= okDur - 0.5f && okN >= 3 && delta < okDelta - 0.0004f) later();        // this hold has worked before, this moment hasn't
-        else { durFloor = Math.min(190, dur + Math.max(10, 0.25f * dur)); dur = Math.min(220, dur * 1.7f + 8); }
+        else if (nTrain > 1 && misses <= 2 && span < 0.25f) { spanFloor = Math.min(0.24f, span + 0.03f); span += 0.05f; }                                   // perhaps the game looks at slightly older places: keep tapping a bit longer
+        else { durFloor = Math.min(190, dur + Math.max(8, 0.25f * dur)); dur = Math.min(220, dur * 1.7f + 10); }
     }
-    private int vAlone, vBad, okN; private float okDur = 999, okDelta = 9;        // the shortest hold and the earliest moment that have worked
+    private int vAlone, vBad, okN; private float okDur = 999;        // the shortest hold that has worked
     private void learnMap() {
         if (style == 1 || near) return;                                              // pulled, not put
         float c = (x0 + x1) / 2; boolean h1 = useH && Math.abs(wantH - fromH) > 7 && Math.abs(kh - fromH) > 2.5f, v1 = useV && Math.abs(wantV - fromV) > 9 && Math.abs(kv - fromV) > 4.5f; float f = 0, k = 0;
@@ -303,17 +324,16 @@ final class PaintBrain {
     private double awakeT = -9; private int calmN;
     /** Sliders just turned grey: a match (or the end of the round). */
     private void greyNow() {
-        double was = tDim, up = tapOut && t < tU + 0.06 ? lastUp : tU; peak = Math.max(peak, fill); boolean real = (!bar || peak >= 0.7f) && t - up < 0.7;      // at the end of the round they turn grey, too
-        if (real && tapOut && misses == 0) { float l = (float) (t - tU); if (l > 0.08f && l < 0.5f) lift += 0.2f * (l - lift); }
+        double was = tDim, up = tapOut && t < tD + 0.06 ? lastUp : tU; peak = Math.max(peak, fill); boolean real = (!bar || peak >= 0.7f) && t - up < 0.8;      // at the end of the round they turn grey, too
+        if (real && tapOut && misses == 0 && sawMove > 0) { float l = (float) (t - sawMove); if (l > 0.06f && l < 0.5f) lift += 0.2f * (l - lift); }
         shown = peak; tDim = t; known = sent = tileSaid = false; cand = 0; peak = 0;
         if (!real || taps == 0) { turn = false; tapOut = false; note(String.format(Locale.US, "%.3f sliders grey without a match", t)); return; }
         turn = true; count++; if (firstT < 0) firstT = t; if (lastMatch > 0) { float c = (float) (t - lastMatch); nCycle++; sumCycle += c; bestCycle = Math.min(bestCycle, c); } lastMatch = t;
-        note(String.format(Locale.US, "%.3f MATCH %d (lifted %.0f ms before, bar %.2f)%s", t, count, (t - tU) * 1000, shown, nCycle > 0 ? String.format(Locale.US, " after %.3f s", t - was) : ""));
-        if (ignT > 0 && t - tU < 0.10 && t - ignT < 0.2) { delta = ignOld; ignT = -9; ignored--; note("that tap had counted after all"); }      // the repeat was not needed
-        else if (misses == 0) {
-            okN++; okDur = Math.min(okDur, dur); if (useV && !useH) vAlone++; if (timed) okDelta = Math.min(okDelta, delta);
-            if (timed) { calmN++; float st = calmN > 8 || dFloor <= -0.055f ? 0.003f : 0.001f; delta = Math.max(dFloor, delta - st); if (calmN > 14) { dFloor = Math.max(-0.150f, dFloor - 0.005f); calmN = 6; } }
-            dur = Math.max(durFloor, dur - Math.max(2, 0.1f * dur)); durFloor = Math.max(14, durFloor - 0.4f);
+        note(String.format(Locale.US, "%.3f MATCH %d (%.0f ms after waking up, knob seen at %+.0f, bar %.2f)%s", t, count, (t - awakeT) * 1000, sawMove > 0 ? (sawMove - awakeT) * 1000 : -1.0, shown, nCycle > 0 ? String.format(Locale.US, " after %.3f s", t - was) : ""));
+        if (misses == 0) {
+            okN++; okDur = Math.min(okDur, dur); if (useV && !useH) vAlone++;
+            if (timed && !rows()) single = Math.max(-0.010f, single - 0.001f); else if (timed) { span = Math.max(spanFloor, span - 0.006f); spanFloor = Math.max(0.056f, spanFloor - 0.0007f); }
+            if (dur > durFloor) dur = Math.max(durFloor, dur - Math.max(2, 0.1f * dur)); durFloor = Math.max(8, durFloor - 0.4f);
         }
         misses = 0; tapOut = false; state = "matching…"; oldH = tgtH; oldV = tgtV; stable = 0;
     }
@@ -324,8 +344,8 @@ final class PaintBrain {
         boolean e = bar && endOk && differs(endH, endV), q = tgtFlat && differs(tgtH, tgtV);
         if (q) { vote(tgtH, tgtV, 2); } else if (e && !tileSaid) vote(endH, endV, 1); else if (!sent && t - tDim > flip + 0.045 && tgtFlat) { newH = tgtH; newV = tgtV; known = true; }
         if (known && !sent) {
-            choose(newH, newV, false); timed = true; double at = tDim + grey + delta; send(at, now); sent = true; planH = newH; planV = newV;
-            note(String.format(Locale.US, "%.3f next: hue %.0f bright %.0f from the %s, tap%s%s %.0f %.0f -> %.0f %.0f lands in %.0f ms (delta %.0f, held %.0f)", t, newH, newV, tileSaid ? "tile" : "bar", useH ? " hue" : "", useV ? " bright" : "", fromH, fromV, wantH, wantV, (orderAt - now) * 1000, delta * 1000, dur));
+            choose(newH, newV, false); timed = true; double at = tDim + grey - (rows() ? adv : pipe - single); send(at, now); sent = true; planH = newH; planV = newV;
+            note(String.format(Locale.US, "%.3f next: hue %.0f bright %.0f from the %s, taps%s%s %.0f %.0f -> %.0f %.0f start in %.0f ms (%d taps, %.0f ms ahead, held %.0f)", t, newH, newV, tileSaid ? "tile" : "bar", useH ? " hue" : "", useV ? " bright" : "", fromH, fromV, wantH, wantV, (orderAt - now) * 1000, nTrain, adv * 1000, dur));
         } else if (sent && tileSaid && loss(hd(planH, newH), Math.abs(planV - newV)) > 0.045f && now < tD - 0.008) {
             choose(newH, newV, false); double at = tD; send(at, now); planH = newH; planV = newV; note(String.format(Locale.US, "%.3f corrected by the tile: hue %.0f bright %.0f", t, newH, newV));
         }

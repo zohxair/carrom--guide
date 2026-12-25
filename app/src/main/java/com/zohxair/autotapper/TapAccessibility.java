@@ -86,7 +86,7 @@ public class TapAccessibility extends AccessibilityService {
         if (svc == null || n <= 0) return false;
         try {
             GestureDescription.Builder b = new GestureDescription.Builder();
-            for (int k = 0; k < n && k < 10; k++) {
+            for (int k = 0; k < n && k < GestureDescription.getMaxStrokeCount(); k++) {
                 Path p = new Path();
                 p.moveTo(cx(x0[k]), cy(y0[k]));
                 if (x0[k] != x1[k]) p.lineTo(cx(x1[k]), cy(y0[k]));

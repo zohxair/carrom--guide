@@ -70,14 +70,14 @@ public class PaintService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (projection != null || intent == null) return START_NOT_STICKY;
         startAsForeground();
-        prefs = getSharedPreferences("paint", MODE_PRIVATE);
+        prefs = getSharedPreferences("paint2", MODE_PRIVATE);          // (what v15.24 had learned about the timing was wrong)
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         density = getResources().getDisplayMetrics().density;
         DisplayMetrics m = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(m);
         realW = m.widthPixels; realH = m.heightPixels;
         capW = realW / SCALE; capH = realH / SCALE;
-        brain.w = capW; brain.h = capH;
+        brain.w = capW; brain.h = capH; brain.maxStrokes = Math.max(2, Math.min(20, android.accessibilityservice.GestureDescription.getMaxStrokeCount()));
         buildPanel();
 
         MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -154,25 +154,26 @@ public class PaintService extends Service {
         teleN = 0; shownCount = 0; nextLook = lastRec = 0; brain.reset();
         // what earlier rounds have taught it about this phone
         if (prefs.getInt("rounds", 0) > 0) {
-            brain.delta = Math.min(0.05f, prefs.getFloat("delta", brain.delta) + 0.004f); brain.dur = prefs.getFloat("dur", brain.dur); brain.grey = prefs.getFloat("grey", brain.grey); brain.flip = prefs.getFloat("flip", brain.flip); brain.lift = prefs.getFloat("lift", brain.lift); brain.pipe = prefs.getFloat("pipe", brain.pipe);
+            brain.adv = prefs.getFloat("adv", brain.adv); brain.dur = prefs.getFloat("dur", brain.dur); brain.span = Math.max(0.07f, prefs.getFloat("span", brain.span)); brain.single = prefs.getFloat("single", brain.single); brain.grey = prefs.getFloat("grey", brain.grey); brain.flip = prefs.getFloat("flip", brain.flip);
+            brain.lift = prefs.getFloat("lift", brain.lift); brain.pipe = prefs.getFloat("pipe", brain.pipe); brain.pipeKnown = true;
             brain.mapM = prefs.getFloat("map", 1); brain.mapKnown = prefs.getBoolean("mapKnown", false); brain.two = prefs.getInt("two", 0); brain.style = prefs.getInt("style", 0); brain.near = prefs.getBoolean("near", false); brain.lim = prefs.getFloat("lim", brain.lim);
         }
-        brain.note(String.format(Locale.US, "starts with delta %.0f held %.0f grey %.0f pipe %.0f map %.3f two %d style %d lim %.3f", brain.delta * 1000, brain.dur, brain.grey * 1000, brain.pipe * 1000, brain.mapM, brain.two, brain.style, brain.lim));
+        brain.note(String.format(Locale.US, "starts with: %.0f ms ahead, held %.0f, row %.0f, grey %.0f, seen after %.0f%s, map %.3f two %d style %d lim %.3f, %d strokes allowed", brain.adv * 1000, brain.dur, brain.span * 1000, brain.grey * 1000, brain.pipe * 1000, brain.pipeKnown ? "" : " (guess)", brain.mapM, brain.two, brain.style, brain.lim, brain.maxStrokes));
     }
     private void remember() {
-        prefs.edit().putInt("rounds", prefs.getInt("rounds", 0) + 1).putFloat("delta", brain.delta).putFloat("dur", brain.dur).putFloat("grey", brain.grey).putFloat("flip", brain.flip).putFloat("lift", brain.lift).putFloat("pipe", brain.pipe)
+        prefs.edit().putInt("rounds", prefs.getInt("rounds", 0) + 1).putFloat("adv", brain.adv).putFloat("dur", brain.dur).putFloat("span", brain.span).putFloat("single", brain.single).putFloat("grey", brain.grey).putFloat("flip", brain.flip).putFloat("lift", brain.lift).putFloat("pipe", brain.pipe)
                 .putFloat("map", brain.mapM).putBoolean("mapKnown", brain.mapKnown).putInt("two", brain.two).putInt("style", brain.style).putBoolean("near", brain.near).putFloat("lim", brain.lim).apply();
     }
 
     private String line() {
         String v = "v" + VERSION + " · ";
         if (!brain.lock || brain.count == 0) return v + brain.state;
-        return String.format(Locale.US, "%s%d matched · %.2f s each · %d touches too early", v, brain.count, brain.perMatch(), brain.ignored);
+        return String.format(Locale.US, "%s%d matched · %.2f s each · %d missed", v, brain.count, brain.perMatch(), brain.ignored + brain.noMatch);
     }
 
     private void roundOver() {
         final int n = brain.count;
-        brain.note(String.format(Locale.US, "ROUND OVER: %d matched, %d taps, %d ignored, %d without a match, %.3f s each (best %.3f), delta %.0f held %.0f grey %.0f pipe %.0f, %.2f ms per picture", n, brain.taps, brain.ignored, brain.noMatch, brain.perMatch(), brain.bestCycle, brain.delta * 1000, brain.dur, brain.grey * 1000, brain.pipe * 1000, msFrame));
+        brain.note(String.format(Locale.US, "ROUND OVER: %d matched, %d taps, %d ignored, %d without a match, %.3f s each (best %.3f), %.0f ms ahead, held %.0f, row %.0f, grey %.0f, seen after %.0f, %.2f ms per picture", n, brain.taps, brain.ignored, brain.noMatch, brain.perMatch(), brain.bestCycle, brain.adv * 1000, brain.dur, brain.span * 1000, brain.grey * 1000, brain.pipe * 1000, msFrame));
         if (n >= 8) remember();
         saveRecording("round over");
         stopFrom(String.format(Locale.US, "v%s · Round over: %d matched, %.2f s each\n(details saved in Download/paint_debug)", VERSION, n, brain.perMatch()));
