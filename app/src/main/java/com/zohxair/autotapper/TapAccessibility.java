@@ -164,6 +164,33 @@ public class TapAccessibility extends AccessibilityService {
         catch (Throwable t) { return false; }
     }
 
+    private static int hopFails = 0;
+    static boolean hopsWork() { return hopFails < 2; }
+    /** Lifts the held finger and puts it down again at (x,y) two milliseconds later, in one gesture (as two gestures the second would cut off the first). */
+    static synchronized boolean hop(float x, float y) {
+        if (instance == null) return false;
+        if (held == null) return press(x, y);
+        x = cx(x); y = cy(y);
+        Path up = new Path(); up.moveTo(heldX, heldY);
+        Path down = new Path(); down.moveTo(x, y);
+        final GestureDescription.StrokeDescription a, s;
+        try { a = held.continueStroke(up, 0, 1, false); s = new GestureDescription.StrokeDescription(down, 2, 8, true); }
+        catch (Throwable t) { hopFails++; return release(); }
+        final int gen = ++holdGen;
+        held = s; heldX = x; heldY = y;
+        boolean ok;
+        try { ok = instance.dispatchGesture(new GestureDescription.Builder().addStroke(a).addStroke(s).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription g) { hopFails = 0; }
+                    @Override public void onCancelled(GestureDescription g) {
+                        synchronized (TapAccessibility.class) { if (holdGen == gen && held == s) { held = null; hopFails++; } }
+                    }
+                }, null); }
+        catch (Throwable t) { ok = false; }
+        if (!ok) { held = null; hopFails++; }
+        return ok;
+    }
+
     /** Lifts the finger put down by {@link #press}. */
     static synchronized boolean release() {
         if (instance == null || held == null) { held = null; return false; }

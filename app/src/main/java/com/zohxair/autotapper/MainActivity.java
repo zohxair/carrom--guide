@@ -121,11 +121,16 @@ public class MainActivity extends Activity {
         root.addView(parcel, 0);
         Button paint = new Button(this);
         paint.setText("Start Paint Rush Bot");
-        paint.setTextSize(24);                                    // tonight's game: big and green
-        paint.setTextColor(android.graphics.Color.WHITE);
-        paint.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        paint.setTextSize(18);
         paint.setOnClickListener(v -> { mode = PaintService.class; begin(); });
         root.addView(paint, 0);
+        Button sprint = new Button(this);
+        sprint.setText("Start Apex Sprint Bot");
+        sprint.setTextSize(24);                                   // today's game: big and green
+        sprint.setTextColor(android.graphics.Color.WHITE);
+        sprint.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        sprint.setOnClickListener(v -> { mode = SprintService.class; begin(); });
+        root.addView(sprint, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -278,6 +283,12 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Apex Sprint Bot\n"
+                + "Open Apex Sprint, TRY FIRST (practice) first: it's free, and what the bot learns about your phone there it keeps. "
+                + "Press START on the panel when the game says 'Hold < or > to steer'. The bot touches the screen itself to start, "
+                + "then don't touch it any more. It reads the car's place off the little map, knows the track and how the car behaves, "
+                + "plans two seconds ahead and steers with the two arrow buttons. The faster of the two laps counts. It stops by itself "
+                + "at the finish. Saves Download/sprint_debug_….zip.\n\n"
                 + "Paint Rush Bot\n"
                 + "Open Paint Rush and press START on the panel once both colours are on the screen (Practice mode first: "
                 + "it's free, and what the bot learns about your phone there it keeps for the real round). It reads the right "
