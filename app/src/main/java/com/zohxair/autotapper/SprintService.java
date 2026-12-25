@@ -105,10 +105,10 @@ public class SprintService extends Service {
         }
     }
 
-    /** Lets the driver run for two seconds on its own, so that the phone has compiled it before the race. */
+    /** Works out the best drive for the whole race, then lets the driver run on its own for a moment, so that the phone has compiled it before the start. */
     private double warmMs;
     private void warm() {
-        boostThisThread(); try { warmMs = SprintBrain.warmUp(2.0); } catch (Throwable t) { warmMs = -1; } brain.ready = true;
+        boostThisThread(); try { SprintBrain.race(); warmMs = SprintBrain.warmUp(1.5); } catch (Throwable t) { warmMs = -1; } brain.ready = true;
     }
 
     // ---------- capture thread ----------
@@ -128,6 +128,7 @@ public class SprintService extends Service {
             if (resetReq) { resetReq = false; begin(); }
             if (recStart == 0) recStart = ft;
             double tn = ft / 1e9;
+            synchronized (brain) { brain.saw(tn); }
             boolean all = false;
             if (!brain.mapOk || !brain.buttonsOk) {                      // still looking for the map and the buttons: the whole picture, a few times a second
                 if (tn < nextLook) return; nextLook = tn + 0.15;
@@ -157,7 +158,7 @@ public class SprintService extends Service {
     private void begin() {
         synchronized (brain) {
             teleN = 0; nextLook = lastRec = 0; recN = recPos = 0; recStart = 0; lifted = 0; hops = 0; brain.reset(); boolean known = prefs.getInt("races", 0) > 0;
-            if (known) { brain.lag = prefs.getFloat("lag", (float) brain.lag); brain.quick = prefs.getFloat("quick", (float) brain.quick); }
+            brain.known = known; if (known) { brain.lag = prefs.getFloat("lag", (float) brain.lag); brain.quick = prefs.getFloat("quick", (float) brain.quick); }
             brain.note(String.format(Locale.US, "starts with: a touch shows after %.0f ms%s, steering x%.1f, decision %.2f ms, screen %.0f Hz", brain.lag * 1000, known ? "" : " (guess)", brain.quick, warmMs, wm.getDefaultDisplay().getRefreshRate()));
         }
     }
@@ -171,8 +172,8 @@ public class SprintService extends Service {
 
     private void raceOver() {
         final double a = brain.lapOne(), b = brain.lapTwo(); String s;
-        synchronized (brain) { brain.note(String.format(Locale.US, "RACE OVER: laps about %.2f and %.2f s, %d button changes, %d switches, lifted by the system %d times, a touch shows after %.0f ms, steering x%.1f, %.2f ms per picture, %.2f ms per decision", a, b, brain.presses, hops, lifted, brain.lag * 1000, brain.quick, msFrame, msTick)); }
-        s = a > 0 && b > 0 ? String.format(Locale.US, "Race over: about %.1f s and %.1f s", a, b) : "Stopped: " + brain.state;
+        synchronized (brain) { brain.note(String.format(Locale.US, "RACE OVER: laps about %.2f and %.2f s, %d button changes, %d switches, lifted by the system %d times, off the line %d times, a touch shows after %.0f ms, steering x%.1f, %.2f ms per picture, %.2f ms per decision", a, b, brain.presses, hops, lifted, brain.rescues, brain.lag * 1000, brain.quick, msFrame, msTick)); }
+        s = a > 0 && b > 0 ? String.format(Locale.US, "Race over: about %.2f s and %.2f s", a, b) : "Stopped: " + brain.state;
         if (a > 0) remember();
         running = false; saveRecording("race over"); final String msg = "v" + VERSION + " · " + s + "\n(details saved in Download/sprint_debug)"; main.post(() -> { buttons(); status.setText(msg); });
     }
