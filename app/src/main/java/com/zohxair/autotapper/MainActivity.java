@@ -126,11 +126,26 @@ public class MainActivity extends Activity {
         root.addView(paint, 0);
         Button sprint = new Button(this);
         sprint.setText("Start Apex Sprint Bot");
-        sprint.setTextSize(24);                                   // today's game: big and green
-        sprint.setTextColor(android.graphics.Color.WHITE);
-        sprint.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        sprint.setTextSize(18);
         sprint.setOnClickListener(v -> { mode = SprintService.class; begin(); });
         root.addView(sprint, 0);
+        // today's games: big and green
+        Button bingo = new Button(this);
+        bingo.setText("Start Bingo Bot");
+        bingo.setTextSize(24);
+        bingo.setTextColor(android.graphics.Color.WHITE);
+        bingo.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        bingo.setOnClickListener(v -> { mode = BingoService.class; begin(); });
+        root.addView(bingo, 0);
+        android.view.View space = new android.view.View(this);
+        root.addView(space, 0, new LinearLayout.LayoutParams(1, 24));
+        Button ninja = new Button(this);
+        ninja.setText("Start Ninja Chop Bot");
+        ninja.setTextSize(24);
+        ninja.setTextColor(android.graphics.Color.WHITE);
+        ninja.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        ninja.setOnClickListener(v -> { mode = NinjaService.class; begin(); });
+        root.addView(ninja, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -283,6 +298,15 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Ninja Chop Bot\n"
+                + "Open Ninja Chop (TRY FIRST first, it's free) and press START on the panel at 'Tap left or right to chop!'. It taps by "
+                + "itself, also the first time, so don't touch the screen. It reads the branches of the next eight pieces, sends whole bursts "
+                + "of taps and gets quicker step by step for as long as every tap arrives. The time bar runs down quicker with every point; "
+                + "when it gets short the bot goes to full speed. It stops by itself. Saves Download/ninja_debug_….zip.\n\n"
+                + "Bingo Bot\n"
+                + "Open Bingo (TRY FIRST first) and press START on the panel at 'Tap your tile when its number appears!'. It starts the round "
+                + "itself, reads the numbers on the balls and on the tiles (any number of tiles) and taps a tile as soon as its ball is in "
+                + "the row. Don't touch the screen. It goes on until the lives are gone or you press STOP. Saves Download/bingo_debug_….zip.\n\n"
                 + "Apex Sprint Bot\n"
                 + "Open Apex Sprint, TRY FIRST (practice) first: it's free, and what the bot learns about your phone there it keeps. "
                 + "Press START on the panel when the game says 'Hold < or > to steer'. The bot touches the screen itself to start, "

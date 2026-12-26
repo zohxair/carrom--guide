@@ -216,4 +216,22 @@ public class TapAccessibility extends AccessibilityService {
         }
         return instance.dispatchGesture(b.build(), null, null);
     }
+
+    interface Done { void done(boolean whole); }
+    /** Several taps in one gesture: the first one after firstMs, then one every everyMs. done runs on h when the system is through with them (whole: none was cut off). */
+    static boolean taps(float[] xs, float[] ys, int n, long firstMs, long everyMs, long pressMs, final Done done, android.os.Handler h) {
+        TapAccessibility svc = instance;
+        if (svc == null || n <= 0) return false;
+        try {
+            GestureDescription.Builder b = new GestureDescription.Builder();
+            for (int k = 0; k < n && k < GestureDescription.getMaxStrokeCount(); k++) {
+                Path p = new Path(); p.moveTo(cx(xs[k]), cy(ys[k]));
+                b.addStroke(new GestureDescription.StrokeDescription(p, Math.max(0, firstMs) + k * everyMs, Math.max(1, pressMs)));
+            }
+            return svc.dispatchGesture(b.build(), new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription g) { done.done(true); }
+                @Override public void onCancelled(GestureDescription g) { done.done(false); }
+            }, h);
+        } catch (RuntimeException e) { return false; }
+    }
 }
