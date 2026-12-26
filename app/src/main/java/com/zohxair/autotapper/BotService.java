@@ -54,6 +54,8 @@ abstract class BotService extends Service {
     abstract String result();
     abstract String logText();
     double recordEvery() { return 0.12; }
+    /** For games that hang when the phone has too much to do: 60 pictures a second instead of 120, and the panel changes less often. */
+    boolean calm() { return false; }
 
     WindowManager wm; float density; final Handler main = new Handler(Looper.getMainLooper());
     private MediaProjection projection; private VirtualDisplay display; private ImageReader reader; private HandlerThread thread, tapThread; Handler tapHandler;
@@ -96,7 +98,7 @@ abstract class BotService extends Service {
             if (resetReq) { resetReq = false; recN = recPos = 0; recStart = ft; lastRec = 0; kept.clear(); keepNext = 0; begin(tn); }
             int[] q = rows(); int a = q == null ? 0 : Math.min(n, Math.max(0, q[0]) * rs), b = q == null ? n : Math.min(n, (q[1] + 1) * rs); buf.position(a); buf.get(px, a, b - a);
             long c0 = System.nanoTime(); picture(px, rs, ps, tn, c0 / 1e9); msFrame += 0.05f * ((System.nanoTime() - c0) / 1e6f - msFrame);
-            boolean end = over(); if (SystemClock.uptimeMillis() - lastUi >= 150) post("v" + VERSION + " · " + line());
+            boolean end = over(); if (SystemClock.uptimeMillis() - lastUi >= (calm() ? 500 : 150)) post("v" + VERSION + " · " + line());
             if (end || tn - lastRec >= recordEvery()) { lastRec = tn; if (a > 0) { buf.position(0); buf.get(px, 0, a); } if (b < n) { buf.position(b); buf.get(px, b, n - b); } record(ft); }
             if (end && running) { running = false; final String msg = "v" + VERSION + " · " + result() + "\n(details saved in Download/" + tag() + "_debug)"; save("round over"); main.post(() -> { buttons(); status.setText(msg); }); }
         } finally { img.close(); }
@@ -148,7 +150,7 @@ abstract class BotService extends Service {
         close.setOnClickListener(v -> { if (running) save("closed"); running = false; stopSelf(); });
         panelLp = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, PixelFormat.TRANSLUCENT);
         panelLp.gravity = Gravity.TOP | Gravity.START; panelLp.x = (int) (4 * density); panelLp.y = (int) (34 * density);       // top-left, over the status area
-        preferMaxRefresh(panelLp); wm.addView(panel, panelLp);
+        preferRefresh(panelLp); wm.addView(panel, panelLp);
     }
     private void buttons() { runBtn.setText(running ? "STOP" : "START " + title().toUpperCase(Locale.US)); runBtn.setBackgroundColor(running ? Color.rgb(170, 40, 40) : Color.rgb(30, 140, 70)); }
 
@@ -157,12 +159,17 @@ abstract class BotService extends Service {
     private void beat() { if (beating) return; beating = true; android.view.Choreographer.getInstance().postFrameCallback(this::blink); }
     private void blink(long t) {
         if (!running || dot == null) { beating = false; return; }
-        dot.setBackgroundColor((tick++ & 1) == 0 ? Color.rgb(60, 60, 60) : Color.rgb(70, 70, 70)); android.view.Choreographer.getInstance().postFrameCallback(this::blink);
+        dot.setBackgroundColor((tick++ & 1) == 0 ? Color.rgb(60, 60, 60) : Color.rgb(70, 70, 70));
+        if (calm()) main.postDelayed(() -> blink(0), 60); else android.view.Choreographer.getInstance().postFrameCallback(this::blink);
     }
-    private void preferMaxRefresh(WindowManager.LayoutParams lp) {
+    /** Asks for the quickest screen mode, or for the one closest to 60 pictures a second. */
+    private void preferRefresh(WindowManager.LayoutParams lp) {
         try {
             android.view.Display d = wm.getDefaultDisplay(); android.view.Display.Mode cur = d.getMode(), best = cur;
-            for (android.view.Display.Mode md : d.getSupportedModes()) if (md.getPhysicalWidth() == cur.getPhysicalWidth() && md.getPhysicalHeight() == cur.getPhysicalHeight() && md.getRefreshRate() > best.getRefreshRate()) best = md;
+            for (android.view.Display.Mode md : d.getSupportedModes()) {
+                if (md.getPhysicalWidth() != cur.getPhysicalWidth() || md.getPhysicalHeight() != cur.getPhysicalHeight()) continue; float a = md.getRefreshRate(), b = best.getRefreshRate();
+                if (calm() ? Math.abs(a - 60) < Math.abs(b - 60) : a > b) best = md;
+            }
             lp.preferredDisplayModeId = best.getModeId(); lp.preferredRefreshRate = best.getRefreshRate();
         } catch (Throwable ignored) { }
     }
