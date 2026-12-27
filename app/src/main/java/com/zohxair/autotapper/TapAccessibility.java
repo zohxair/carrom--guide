@@ -187,6 +187,21 @@ public class TapAccessibility extends AccessibilityService {
         return ok;
     }
 
+    /** Pulls from (x0,y0) to (x1,y1) in a few milliseconds, waits there and lifts the finger: two gestures, the second carries on the first. */
+    static boolean pull(float x0, float y0, float x1, float y1, long ms) {
+        TapAccessibility svc = instance;
+        if (svc == null) return false;
+        x0 = Math.round(cx(x0)); y0 = Math.round(cy(y0)); x1 = Math.round(cx(x1)); y1 = Math.round(cy(y1));
+        try {
+            Path p = new Path(); p.moveTo(x0, y0); p.lineTo(x1, y1);
+            GestureDescription.StrokeDescription a = new GestureDescription.StrokeDescription(p, 0, 6, true);
+            Path q = new Path(); q.moveTo(x1, y1);
+            GestureDescription.StrokeDescription b = a.continueStroke(q, 0, Math.max(2, ms - 6), false);
+            boolean ok = svc.dispatchGesture(new GestureDescription.Builder().addStroke(a).build(), null, null);
+            return svc.dispatchGesture(new GestureDescription.Builder().addStroke(b).build(), null, null) && ok;
+        } catch (Throwable t) { return false; }
+    }
+
     private static int hopFails = 0;
     static boolean hopsWork() { return hopFails < 2; }
     /** Lifts the held finger and puts it down again at (x,y) two milliseconds later, in one gesture (as two gestures the second would cut off the first). */

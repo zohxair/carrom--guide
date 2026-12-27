@@ -139,9 +139,6 @@ public class MainActivity extends Activity {
         ninja.setTextSize(18);
         ninja.setOnClickListener(v -> { mode = NinjaService.class; begin(); });
         root.addView(ninja, 0);
-        // today's game: big and green
-        android.view.View space = new android.view.View(this);
-        root.addView(space, 0, new LinearLayout.LayoutParams(1, 24));
         Button ball = new Button(this);
         ball.setText("Start Ballracer Bot");
         ball.setTextSize(24);
@@ -149,6 +146,16 @@ public class MainActivity extends Activity {
         ball.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
         ball.setOnClickListener(v -> { mode = BallService.class; begin(); });
         root.addView(ball, 0);
+        // today's game: big and green
+        android.view.View space = new android.view.View(this);
+        root.addView(space, 0, new LinearLayout.LayoutParams(1, 24));
+        Button golf = new Button(this);
+        golf.setText("Start Speedgolf 2 Bot");
+        golf.setTextSize(24);
+        golf.setTextColor(android.graphics.Color.WHITE);
+        golf.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        golf.setOnClickListener(v -> { mode = GolfService.class; begin(); });
+        root.addView(golf, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -301,6 +308,12 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Speedgolf 2 Bot\n"
+                + "Open Speedgolf 2, TRY GAME (practice) first: it's free, and what the bot learns about your phone there it keeps. "
+                + "Press START on the panel when the game says 'Pull away from the ball and release.'. Then don't touch the screen. It knows "
+                + "the course by heart, finds the ball by the walls in the picture, plans the next half second again and again and hits about "
+                + "20 times a second. The first practice round is careful, later ones are quicker. If the ball falls, it goes on from where the "
+                + "game puts it back. It stops by itself in the hole. Saves Download/golf_debug_….zip.\n\n"
                 + "Ballracer Bot\n"
                 + "Open Ballracer, TRY FIRST (practice) first: it's free, and what the bot learns about your phone there it keeps. "
                 + "Press START on the panel when the game says '2 laps. Fastest lap counts.'. The bot puts a finger on the joystick itself, "
