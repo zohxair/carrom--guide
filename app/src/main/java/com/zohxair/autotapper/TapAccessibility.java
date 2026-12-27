@@ -164,6 +164,29 @@ public class TapAccessibility extends AccessibilityService {
         catch (Throwable t) { return false; }
     }
 
+    /** Like {@link #moveTo}, for a finger that is steered all the time: notices when the system has taken the finger away (then {@link #isHeld} is false and it has to be put down again). */
+    static synchronized boolean slide(float x, float y, long ms) {
+        if (instance == null || held == null) return false;
+        x = cx(x); y = cy(y);
+        Path p = new Path();
+        p.moveTo(heldX, heldY);
+        p.lineTo(x, y);
+        final GestureDescription.StrokeDescription s;
+        try { s = held.continueStroke(p, 0, Math.max(1, ms), true); }
+        catch (Throwable t) { held = null; return false; }
+        held = s; heldX = x; heldY = y;
+        boolean ok;
+        try { ok = instance.dispatchGesture(new GestureDescription.Builder().addStroke(s).build(),
+                new GestureResultCallback() {
+                    @Override public void onCancelled(GestureDescription g) {
+                        synchronized (TapAccessibility.class) { if (held == s) { held = null; holdGen++; } }
+                    }
+                }, null); }
+        catch (Throwable t) { ok = false; }
+        if (!ok) held = null;
+        return ok;
+    }
+
     private static int hopFails = 0;
     static boolean hopsWork() { return hopFails < 2; }
     /** Lifts the held finger and puts it down again at (x,y) two milliseconds later, in one gesture (as two gestures the second would cut off the first). */

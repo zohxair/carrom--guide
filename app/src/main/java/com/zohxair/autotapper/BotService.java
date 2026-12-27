@@ -56,6 +56,8 @@ abstract class BotService extends Service {
     double recordEvery() { return 0.12; }
     /** For games that hang when the phone has too much to do: 60 pictures a second instead of 120, and the panel changes less often. */
     boolean calm() { return false; }
+    /** The bot has been stopped: a finger that is still down has to be lifted. */
+    void lift() { }
 
     WindowManager wm; float density; final Handler main = new Handler(Looper.getMainLooper());
     private MediaProjection projection; private VirtualDisplay display; private ImageReader reader; private HandlerThread thread, tapThread; Handler tapHandler;
@@ -100,7 +102,7 @@ abstract class BotService extends Service {
             long c0 = System.nanoTime(); picture(px, rs, ps, tn, c0 / 1e9); msFrame += 0.05f * ((System.nanoTime() - c0) / 1e6f - msFrame);
             boolean end = over(); if (SystemClock.uptimeMillis() - lastUi >= (calm() ? 500 : 150)) post("v" + VERSION + " · " + line());
             if (end || tn - lastRec >= recordEvery()) { lastRec = tn; if (a > 0) { buf.position(0); buf.get(px, 0, a); } if (b < n) { buf.position(b); buf.get(px, b, n - b); } record(ft); }
-            if (end && running) { running = false; final String msg = "v" + VERSION + " · " + result() + "\n(details saved in Download/" + tag() + "_debug)"; save("round over"); main.post(() -> { buttons(); status.setText(msg); }); }
+            if (end && running) { running = false; lift(); final String msg = "v" + VERSION + " · " + result() + "\n(details saved in Download/" + tag() + "_debug)"; save("round over"); main.post(() -> { buttons(); status.setText(msg); }); }
         } finally { img.close(); }
     }
 
@@ -146,8 +148,8 @@ abstract class BotService extends Service {
         LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
         runBtn = button("START"); dot = new android.view.View(this); Button close = button("X"); row.addView(runBtn); row.addView(close); row.addView(dot, new LinearLayout.LayoutParams(4, 4)); panel.addView(row);
         status = new TextView(this); status.setTextColor(Color.LTGRAY); status.setTextSize(11); status.setMaxWidth((int) (230 * density)); status.setText("v" + VERSION + " · " + hint()); panel.addView(status); buttons();
-        runBtn.setOnClickListener(v -> { if (running) { running = false; buttons(); status.setText("Stopped · saved Download/" + tag() + "_debug zip"); save("stopped"); return; } resetReq = true; running = true; buttons(); status.setText("v" + VERSION + " · looking…"); beat(); });
-        close.setOnClickListener(v -> { if (running) save("closed"); running = false; stopSelf(); });
+        runBtn.setOnClickListener(v -> { if (running) { running = false; lift(); buttons(); status.setText("Stopped · saved Download/" + tag() + "_debug zip"); save("stopped"); return; } resetReq = true; running = true; buttons(); status.setText("v" + VERSION + " · looking…"); beat(); });
+        close.setOnClickListener(v -> { if (running) save("closed"); running = false; lift(); stopSelf(); });
         panelLp = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, PixelFormat.TRANSLUCENT);
         panelLp.gravity = Gravity.TOP | Gravity.START; panelLp.x = (int) (4 * density); panelLp.y = (int) (34 * density);       // top-left, over the status area
         preferRefresh(panelLp); wm.addView(panel, panelLp);
@@ -186,7 +188,7 @@ abstract class BotService extends Service {
 
     @Override
     public void onDestroy() {
-        running = false; dead = true;
+        running = false; dead = true; lift();
         if (display != null) display.release();
         if (projection != null) projection.stop();
         if (reader != null) reader.close();

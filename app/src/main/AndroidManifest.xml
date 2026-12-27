@@ -59,6 +59,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TrampService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".BallService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".NinjaService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".BingoService" android:exported="false"
