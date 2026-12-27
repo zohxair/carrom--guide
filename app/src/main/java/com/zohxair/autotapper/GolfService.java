@@ -13,13 +13,14 @@ public class GolfService extends BotService {
     @Override String hint() { return "open Speedgolf 2 (TRY GAME first) and press START at \"Pull away from the ball and release.\". Don't touch the screen after that."; }
     @Override boolean calm() { return true; }
     @Override void size(int w, int h) {
-        brain.eyes.w = w; brain.eyes.h = h; prefs = getSharedPreferences("golf", MODE_PRIVATE);
-        if (loader == null) { loader = new Thread(() -> { try { GolfMap.build(0.35); GolfMap.grid(0.55); } catch (Throwable t) { trouble = t.toString(); } }, "golfMap"); loader.start(); }
+        brain.eyes.w = w; brain.eyes.h = h; prefs = getSharedPreferences("golf2", MODE_PRIVATE);
+        if (loader == null) { loader = new Thread(() -> { try { GolfMap.build(0.35); GolfMap.grid(0.35); } catch (Throwable t) { trouble = t.toString(); } }, "golfMap"); loader.start(); }
     }
     @Override void begin(double now) {
         synchronized (brain) {
-            brain.known = prefs.getInt("rounds", 0) > 0; if (brain.known) { brain.lag = prefs.getFloat("lag", (float) brain.lag); brain.gain = prefs.getFloat("gain", 1); brain.way = prefs.getInt("way", 0); } brain.bold = prefs.getBoolean("bold", false); brain.top = prefs.getFloat("top", 24); brain.level = prefs.getInt("level", 0); mode = prefs.getInt("mode", 0); brain.reset(now); atTee = 0; firstTap = -1; down = 0;
-            brain.note(now, String.format(Locale.US, "round %d, delay %.0f ms, push x%.2f%s, pull measured %s, top speed %.1f, a hit every %.0f ms, way of tapping %d%s, screen %.0f Hz%s", prefs.getInt("rounds", 0) + 1, brain.lag * 1000, brain.gain, brain.known ? "" : " (guess)", brain.way == 1 ? "on the screen" : "on the grass", brain.top, brain.every * 1000, mode, brain.bold ? "" : ", waiting after the first hit", wm.getDefaultDisplay().getRefreshRate(), trouble == null ? "" : ", trouble: " + trouble));
+            // delay and strength were measured in real rounds; small corrections are kept from round to round
+            brain.known = true; brain.bold = true; brain.lag = prefs.getFloat("lag", 0.0295f); brain.gain = prefs.getFloat("gain", 1); brain.level = prefs.getInt("level", 0); mode = prefs.getInt("mode", 0); brain.reset(now); atTee = 0; firstTap = -1; down = 0;
+brain.note(now, String.format(Locale.US, "round %d, delay %.1f ms, push x%.3f, a hit every %.0f ms, way of tapping %d, screen %.0f Hz%s", prefs.getInt("rounds", 0) + 1, brain.lag * 1000, brain.gain, brain.every * 1000, mode, wm.getDefaultDisplay().getRefreshRate(), trouble == null ? "" : ", trouble: " + trouble));
         }
     }
     @Override int[] rows() { return brain.phase == GolfBrain.RUN ? new int[]{(int) brain.eyes.top, brain.eyes.h - 1} : null; }
@@ -42,8 +43,7 @@ public class GolfService extends BotService {
     @Override String line() { if (brain.phase != GolfBrain.RUN) return brain.state; return String.format(Locale.US, "%.1f s · speed %.0f · %d hits%s", brain.time(), brain.speed(), brain.hits, brain.falls > 0 ? " · fell " + brain.falls + "x" : ""); }
     @Override boolean over() { return brain.phase == GolfBrain.OVER; }
     @Override String result() {
-        if (brain.seenEnough()) prefs.edit().putInt("rounds", prefs.getInt("rounds", 0) + 1).putFloat("lag", (float) brain.learntLag()).putFloat("gain", (float) brain.learntGain()).putInt("level", brain.level).putInt("way", brain.learntWay()).putBoolean("bold", brain.firstWorked || prefs.getBoolean("bold", false)).apply();
-        if (brain.inHole()) { float v = prefs.getFloat("top", 24); v = brain.falls > 0 ? Math.max(18, v - 2) : Math.min(30, v + 1.5f); prefs.edit().putFloat("top", v).apply(); }
+        if (brain.seenEnough()) { float l = (float) Math.max(0.008, Math.min(0.060, 0.5 * brain.lag + 0.5 * brain.learntLag())), g = (float) Math.max(0.85, Math.min(1.18, 0.5 * brain.gain + 0.5 * brain.learntGain())); prefs.edit().putInt("rounds", prefs.getInt("rounds", 0) + 1).putFloat("lag", l).putFloat("gain", g).putInt("level", brain.level).apply(); }
         return brain.inHole() ? String.format(Locale.US, "In the hole: about %.2f s%s", brain.time(), brain.falls > 0 ? " (fell " + brain.falls + "x)" : "") : "Round over";
     }
     @Override String logText() { synchronized (brain) { return brain.log + "\n" + brain.rec; } }
