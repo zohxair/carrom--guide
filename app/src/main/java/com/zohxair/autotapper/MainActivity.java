@@ -139,6 +139,10 @@ public class MainActivity extends Activity {
         ninja.setTextSize(18);
         ninja.setOnClickListener(v -> { mode = NinjaService.class; begin(); });
         root.addView(ninja, 0);
+        Button tryBall = new Button(this);
+        tryBall.setText("Ballracer shortcut TEST (only in TRY GAME)");
+        tryBall.setOnClickListener(v -> { mode = BallTestService.class; begin(); });
+        root.addView(tryBall, 0);
         Button ball = new Button(this);
         ball.setText("Start Ballracer Bot");
         ball.setTextSize(24);
@@ -314,6 +318,10 @@ public class MainActivity extends Activity {
                 + "the course by heart, measures the start picture, finds the ball, plans the next half second again and again and hits about "
                 + "20 times a second. The game never lets the ball roll faster than a fixed top speed, so it keeps it there and cuts the corners. "
                 + "If the ball falls, it goes on from where the game puts it back. It stops by itself in the hole. Saves Download/golf_debug_….zip.\n\n"
+                + "Ballracer shortcut TEST\n"
+                + "Only for TRY GAME, never for a real race: the bot falls off on purpose. It first rolls back over the line and forward again, then it "
+                + "jumps from one part of the road to another, up to eight times, and writes down what the game does. Takes about 50 seconds. "
+                + "Send the newest Download/balltest_debug_….zip afterwards.\n\n"
                 + "Ballracer Bot\n"
                 + "Open Ballracer, TRY FIRST (practice) first: it's free, and what the bot learns about your phone there it keeps. "
                 + "Press START on the panel when the game says '2 laps. Fastest lap counts.'. The bot puts a finger on the joystick itself, "

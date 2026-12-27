@@ -7,7 +7,7 @@ import java.util.Locale;
 
 /** Plays "Ballracer" (two laps, the faster one counts). The driving is in {@link BallBrain}; here a finger is held on the joystick and slid around. */
 public class BallService extends BotService {
-    private final BallBrain brain = new BallBrain(); private SharedPreferences prefs; private Thread loader; private String trouble;
+    final BallBrain brain = new BallBrain(); private SharedPreferences prefs; private Thread loader; private String trouble;
     @Override String tag() { return "ball"; }
     @Override String title() { return "Ballracer"; }
     @Override int id() { return 35; }

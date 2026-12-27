@@ -61,6 +61,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".GolfService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".BallTestService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".BallService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".NinjaService" android:exported="false"

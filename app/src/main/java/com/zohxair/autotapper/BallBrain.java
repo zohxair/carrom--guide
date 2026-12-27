@@ -53,13 +53,20 @@ final class BallBrain {
     }
     private void choose() { Guess b = all[0]; for (Guess g : all) if (g.bad < b.bad) b = g; if (best == null || b.bad < best.bad - 1.5) best = b; }
 
+    /** Only for trying out shortcuts in a practice race. */
+    boolean testing, back; BallTest test;
+    /** The ball is in this lap (the test drives back over the line). */
+    void lapIs(int lap) { for (Guess g : all) g.b.lap = lap; place = best.b.place(); lineT = -1; }
+    /** The ball came down on another part of the road. */
+    void onRoad(int k) { int lap = best.b.lap; for (Guess g : all) { g.b.k = k; g.b.lap = lap; } place = best.b.place(); }
+
     // ---------- the race ----------
     private final BallTrack.Planner planner = new BallTrack.Planner(); private final BallTrack.Ball ahead = new BallTrack.Ball();
-    double place = 1e9, startT = -1, lineT = -1, endT = -1, lit = 205; private double readyT, seenT, darkT = -1, mapT, lastX, lastY, lastNote, hitT = -9, hitV, tellT; private boolean started, refit; int falls, hits, lost; private int miss; int moves; double planLeft; private BallTrack.Ball was = new BallTrack.Ball(); boolean odd;
+    double place = 1e9, startT = -1, lineT = -1, endT = -1, lit = 205; double lastX, lastY; private double readyT, seenT, darkT = -1, mapT, lastNote, hitT = -9, hitV, tellT; private boolean started, refit; int falls, hits, lost; private int miss; int moves; double planLeft; private BallTrack.Ball was = new BallTrack.Ball(); boolean odd;
     int lap() { return best == null || best.b.lap < 0 ? 1 : 2; } double speed() { return best == null ? 0 : Math.hypot(best.b.vx, best.b.vy); }
     double lapOne() { return lineT > 0 && startT > 0 ? lineT - startT : -1; } double lapTwo() { return endT > 0 && lineT > 0 ? endT - lineT : -1; }
 
-    void reset(double now) { phase = LOOK; state = "looking for the little map…"; log.setLength(0); t0 = now; eyes.mapOk = false; act = NONE; down = false; nC = 0; all = null; best = null; place = 1e9; startT = lineT = endT = darkT = -1; started = refit = false; falls = hits = lost = miss = moves = 0; hitT = lastMove = overT = -9; mapT = 0; knob = false; readyT = -1; frN = 0; odd = false; lastNote = 0; }
+    void reset(double now) { phase = LOOK; state = "looking for the little map…"; log.setLength(0); t0 = now; eyes.mapOk = false; act = NONE; down = false; nC = 0; all = null; best = null; place = 1e9; startT = lineT = endT = darkT = -1; started = refit = false; test = null; falls = hits = lost = miss = moves = 0; hitT = lastMove = overT = -9; mapT = 0; knob = false; readyT = -1; frN = 0; odd = false; lastNote = 0; }
     private boolean knob; private double knobT;
 
     /** A new picture taken at t, handled at now. Afterwards act says what the finger has to do. */
@@ -86,7 +93,8 @@ final class BallBrain {
             started = true; note(t, String.format(Locale.US, "race on, %.0f ms after the touch", (t - pressT) * 1000)); refit = true;
         }
         if (dark) {
-            if (darkT < 0) { darkT = t; if (place > -5 && place > BallTrack.LEN - 30) { finish(t, "the picture went dark behind the line"); return; } falls++; odd = true; BallTrack.Ball b = best.b; double d = b.off();
+            if (testing && darkT > 0 && t - darkT > 2.5) { finish(t, "dark for long, the game has ended the race"); return; }
+            if (darkT < 0) { darkT = t; back = false; if (place > -5 && place > BallTrack.LEN - 30) { finish(t, "the picture went dark behind the line"); return; } falls++; odd = true; BallTrack.Ball b = best.b; double d = b.off();
                 note(t, String.format(Locale.US, "FELL: last seen %.1f from the line, offset %+.1f, speed %.0f%s", BallTrack.along(lastX, lastY, BallTrack.near(lastX, lastY, -1)), BallTrack.off(lastX, lastY, BallTrack.near(lastX, lastY, -1)), speed(), t - hitT < 1.2 ? String.format(Locale.US, ", %.2f s after hitting the rail with %.0f", t - hitT, hitV) : ""));
                 if (t - overT < 1.2 && table == 0) { table = 1; note(t, String.format(Locale.US, "a rail didn't hold at %.0f: only gentle bounces from now on", overV)); } }
             return;
@@ -94,7 +102,7 @@ final class BallBrain {
         if (refit) { refit = false; double a = eyes.sc, b = eyes.ox, c = eyes.oy; if (eyes.fit(lastX, lastY)) note(t, "bright " + eyes.text()); else { eyes.sc = a; eyes.ox = b; eyes.oy = c; } }
         lit += 0.02 * (Math.max(150, light) - lit);
         if (darkT > 0) {
-            if (!eyes.findDot(130, 120, 150, 1)) return; note(t, String.format(Locale.US, "back on the road %.1f from the line, offset %+.1f, after %.2f s", BallTrack.along(eyes.dotX, eyes.dotY, BallTrack.near(eyes.dotX, eyes.dotY, -1)), BallTrack.off(eyes.dotX, eyes.dotY, BallTrack.near(eyes.dotX, eyes.dotY, -1)), t - darkT)); darkT = -1; place(t, eyes.dotX, eyes.dotY, 15, false); miss = 0;
+            if (!eyes.findDot(130, 120, 150, 1)) return; note(t, String.format(Locale.US, "back on the road %.1f from the line, offset %+.1f, after %.2f s", BallTrack.along(eyes.dotX, eyes.dotY, BallTrack.near(eyes.dotX, eyes.dotY, -1)), BallTrack.off(eyes.dotX, eyes.dotY, BallTrack.near(eyes.dotX, eyes.dotY, -1)), t - darkT)); darkT = -1; place(t, eyes.dotX, eyes.dotY, 15, false); miss = 0; back = true; lastX = eyes.dotX; lastY = eyes.dotY;
         } else if (!eyes.findDot(gx, gy, reach, dim)) { miss++; lost++; if (miss > 60 && place > BallTrack.LEN - 60) { finish(t, "the map is gone"); return; } if (miss > 300) { finish(t, "the map is gone"); return; } if (best.b.lap > 0) { finish(t, "over the line"); return; } think(t, now); return; }
         double x = eyes.dotX, y = eyes.dotY; miss = 0; seenT = t; was.set(best.b); int lapWas = best.b.lap; double before = best.t, placeWas = best.b.place();
         for (Guess g : all) see(g, t, x, y); choose(); lastX = x; lastY = y; BallTrack.Ball b = best.b; if (known || t - pressT > 2) lag0 = best.lag; place = b.place();
@@ -113,7 +121,7 @@ final class BallBrain {
 
     /** Chooses the direction for the moment when a new command will act. */
     private void think(double t, double now) {
-        Guess g = tmp; g.lag = best.lag; g.gain = best.gain; g.t = best.t; g.b.set(best.b); for (double[] r : g.P) java.util.Arrays.fill(r, 0); run(g, Math.max(best.t, now + best.lag + 0.004)); if (g.b.lap > 0) return;
+        Guess g = tmp; g.lag = best.lag; g.gain = best.gain; g.t = best.t; g.b.set(best.b); for (double[] r : g.P) java.util.Arrays.fill(r, 0); run(g, Math.max(best.t, now + best.lag + 0.004)); if (testing) { if (test == null) test = new BallTest(t); if (test.steer(this, g.b, t)) { double turn = Math.abs(Math.atan2(ux * test.uy - uy * test.ux, ux * test.ux + uy * test.uy)); if (now - lastMove < 0.0125 || turn < 0.03 && down) return; push(test.ux, test.uy, down ? MOVE : PRESS); return; } } if (g.b.lap > 0) return;
         double o = Math.abs(g.b.off()); if (o > 12.4) return; if (o > BallTrack.EDGE - 0.05 && BallTrack.rail[g.b.k] <= 0) { double f = (BallTrack.EDGE - 0.05) / o, cx = BallTrack.cx[g.b.k], cy = BallTrack.cy[g.b.k]; g.b.x = cx + (g.b.x - cx) * f; g.b.y = cy + (g.b.y - cy) * f; }      // a little too far out: plans as if it were just inside
         planner.plan(g.b, table, best.gain, ux, uy); planLeft = planner.best; if (planner.best > 900) return; double turn = Math.abs(Math.atan2(ux * planner.uy - uy * planner.ux, ux * planner.ux + uy * planner.uy));
         if (now - lastMove < (turn > 0.5 ? 0.0095 : 0.0125) || turn < 0.03 && down) return; push(planner.ux, planner.uy, down ? MOVE : PRESS);
@@ -125,12 +133,12 @@ final class BallBrain {
     void lifted(double now) { if (!down) return; down = false; cT[nC % CN] = now; cX[nC % CN] = 0; cY[nC % CN] = 0; nC++; note(now, "the system lifted the finger"); }
 
     // ---------- for the debug zip ----------
-    private static final int FR = 4096, FF = 14; private final float[][] fr = new float[FR][]; private int frN;
+    private static final int FR = 9000, FF = 14; private final float[][] fr = new float[FR][]; private int frN;
     void seen(double t, double now) {
         if (phase != RACE && phase != OVER || best == null) return; float[] f = fr[frN % FR]; if (f == null) f = fr[frN % FR] = new float[FF]; frN++; f[0] = (float) (t - t0); f[1] = (float) eyes.dotX; f[2] = (float) eyes.dotY; f[3] = (float) eyes.dotErr; f[4] = darkT > 0 ? 1 : miss > 0 ? 2 : 0; f[5] = (float) place; f[6] = (float) best.b.off(); f[7] = (float) best.b.vx; f[8] = (float) best.b.vy; f[9] = (float) ux; f[10] = (float) uy; f[11] = (float) best.lag; f[12] = (float) (now - t); f[13] = (float) planLeft;
     }
     String record() {
-        StringBuilder b = new StringBuilder("stick: sent at, x, y\n"); for (int i = Math.max(0, nC - 2500); i < nC; i++) b.append(String.format(Locale.US, "%.4f,%.3f,%.3f\n", cT[i % CN] - t0, cX[i % CN], cY[i % CN]));
+        StringBuilder b = new StringBuilder("stick: sent at, x, y\n"); for (int i = Math.max(0, nC - 5000); i < nC; i++) b.append(String.format(Locale.US, "%.4f,%.3f,%.3f\n", cT[i % CN] - t0, cX[i % CN], cY[i % CN]));
         b.append("picture, dot x, dot y, fit, dark, place, offset, vx, vy, stick x, stick y, delay, age, left\n"); for (int i = Math.max(0, frN - FR + 1); i < frN; i++) { float[] f = fr[i % FR]; b.append(String.format(Locale.US, "%.4f,%.3f,%.3f,%.0f,%.0f,%.1f,%.2f,%.1f,%.1f,%.2f,%.2f,%.3f,%.4f,%.2f\n", f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13])); } return b.toString();
     }
 }
