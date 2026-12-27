@@ -70,11 +70,13 @@ final class GolfBrain {
     private final double[] hx = new double[8], hy = new double[8], ht = new double[8]; private int hn;
     /** The ball was seen at (x, y) in the picture of time t. */
     void ball(double t, double x, double y) {
-        if (hn > 0 && phase == RUN) { int p = (hn - 1) % 8; double j = Math.hypot(x - hx[p], y - hy[p]), a = GolfMap.far(x, y), b = GolfMap.far(hx[p], hy[p]); if (j > 2.2 && t - ht[p] < 4 && (a > b + 1.2 || b > 1e6)) { falls++; note(t, String.format(Locale.US, "FELL, back at %.1f %.1f (was at %.1f %.1f, speed %.0f)", x, y, hx[p], hy[p], best == null ? 0 : speed())); place(t, x, y, 0, 0, 0.5); lastSeen = t; } }
+        if (hn > 0 && phase == RUN) { int p = (hn - 1) % 8; double j = Math.hypot(x - hx[p], y - hy[p]), a = GolfMap.far(x, y), b = GolfMap.far(hx[p], hy[p]); if (j > 2.2 && t - ht[p] < 4 && (a > b + 1.2 || b > 1e6) && away(t, x, y) > 1.6) { falls++; note(t, String.format(Locale.US, "FELL, back at %.1f %.1f (was at %.1f %.1f, speed %.0f)", x, y, hx[p], hy[p], best == null ? 0 : speed())); place(t, x, y, 0, 0, 0.5); lastSeen = t; } }
         hx[hn % 8] = x; hy[hn % 8] = y; ht[hn % 8] = t; hn++; seenN++; if (best == null || t - lastSeen > 0.25) { place(t, x, y, 0, 0, best == null ? 0.2 : 100); lastSeen = t; misses = 0; return; }
         mt[mn % MN] = t; mx[mn % MN] = x; my[mn % MN] = y; for (Hyp h : hyp) h.keep(mn); mn++; if (mn - m0 > MN - 2) m0 = mn - MN + 2; double q0 = 0; for (Hyp h : hyp) { double q = h.seen(t, x, y); if (h == best) q0 = q; } lastSeen = t; best = pick(); if (judging) judge(t); closer();
         if (q0 > 25) { if (++misses >= 3 && hn >= 4) { int a = (hn - 1) % 8, b = (hn - 3) % 8; double d = ht[a] - ht[b]; if (d > 0.005 && d < 0.12) { double ux = (hx[a] - hx[b]) / d, uy = (hy[a] - hy[b]) / d; if (Math.hypot(ux, uy) < 40) { place(t, x, y, ux, uy, 30); note(t, String.format(Locale.US, "surprise: ball at %.2f %.2f speed %.1f %.1f", x, y, ux, uy)); surprises++; } } misses = 0; } } else misses = 0;
     }
+    /** How far (x, y) is from where the ball should be at time t: a ball put back by the game is far away, a ball rolling on after a few missed pictures is not. */
+    private double away(double t, double x, double y) { if (best == null) return 99; view.set(best); view.lag = best.lag; view.gain = best.gain; view.way = best.way; view.go(t, false); return Math.hypot(view.x - x, view.y - y); }
     int surprises, falls; static boolean judging = true;
     private final Hyp trial = new Hyp(); int lost, level, okN, lostN; static final double[] EVERY = {0.045, 0.06, 0.08, 0.1, 0.125, 0.15, 0.2, 0.25}; private double lastGood = -9;
     /** Did every hit really work? Compares what was seen since then with: it was lost, or it came later. */
