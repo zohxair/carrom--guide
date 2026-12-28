@@ -85,12 +85,6 @@ public class MainActivity extends Activity {
         arrow.setOnClickListener(v -> { mode = ArrowService.class; begin(); });
         root.addView(arrow);
 
-        Button gap = new Button(this);
-        gap.setText("Start Gap Drop Bot (ball through gaps)");
-        gap.setTextSize(18);
-        gap.setOnClickListener(v -> { mode = GapService.class; begin(); });
-        root.addView(gap);
-
         Button post = new Button(this);
         post.setText("Start Postmark Pop Bot");
         post.setTextSize(18);
@@ -160,6 +154,16 @@ public class MainActivity extends Activity {
         golf.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
         golf.setOnClickListener(v -> { mode = GolfService.class; begin(); });
         root.addView(golf, 0);
+        // today's game: on top of all
+        android.view.View space2 = new android.view.View(this);
+        root.addView(space2, 0, new LinearLayout.LayoutParams(1, 24));
+        Button signal = new Button(this);
+        signal.setText("Start Signal Drop Bot");
+        signal.setTextSize(24);
+        signal.setTextColor(android.graphics.Color.WHITE);
+        signal.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        signal.setOnClickListener(v -> { mode = SignalService.class; begin(); });
+        root.addView(signal, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -296,10 +300,6 @@ public class MainActivity extends Activity {
                 + "Open Arrow Wall, tap START on the panel, then start. It keeps track of every arrow in the wall and "
                 + "shoots only into a free spot, packed next to the others so the wall fits as many as possible. The "
                 + "shot is timed to the millisecond and it corrects itself from where each arrow lands.\n\n"
-                + "Gap Drop Bot\n"
-                + "For the game where the ball rolls left/right and pairs of pink/blue ledges come up: it plans the "
-                + "turns over the next second and a half and taps only when turning now is what gets the ball "
-                + "through the next gaps.\n\n"
                 + "Postmark Pop Bot\n"
                 + "Open Postmark Pop, tap START on the panel, then start the game. It watches the stamp and the "
                 + "envelopes, works out when the next seal will be under the stamp and taps exactly then (it times "
@@ -312,6 +312,11 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Signal Drop Bot (it was called Gap Drop Bot before)\n"
+                + "Press START on the panel first, then TRY GAME (practice) - it's free, and what the bot learns about your phone there it keeps. "
+                + "Then don't touch the screen. It sees every gap as soon as it comes up, plans the zigzag through all of them, keeps as far away "
+                + "from the ledges as it can and takes the gold dots on the way (one point each). It hands its taps to the phone a little ahead of time, "
+                + "so a short stutter does no harm. It stops by itself when the round is over. Saves Download/signal_debug_….zip with the whole last part of the round.\n\n"
                 + "Speedgolf 2 Bot\n"
                 + "Open Speedgolf 2, TRY GAME (practice) first: it's free, and what the bot learns about your phone there it keeps. "
                 + "Press START on the panel when the game says 'Pull away from the ball and release.'. Then don't touch the screen. It knows "
