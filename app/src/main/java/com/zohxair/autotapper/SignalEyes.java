@@ -23,8 +23,21 @@ final class SignalEyes {
     void look(byte[] px, int rs, int ps) {
         this.px = px; this.rs = rs; this.ps = ps; n = nd = 0; ball = false;
         if (!walls || ++seenWalls % 40 == 0) findWalls();
-        if (!walls) return;
+        if (!walls) { if (++blind % 5 == 0) start = startScreen(); return; } start = false;
         findLedges(); findBall(); findDots();
+    }
+
+    // ---------- the dark screen before the round: "Tap to switch direction" ----------
+    boolean start; private int blind = 0;
+    /** White writing in the middle, and the two walls 70 % darker than later. */
+    boolean startScreen() {
+        int white = 0; for (int y = (int) (h * 0.38f); y < h * 0.72f; y += 2) for (int x = (int) (w * 0.15f); x < w * 0.85f; x += 2) if (r(x, y) > 232 && g(x, y) > 232 && b(x, y) > 232) white++;
+        if (white < 220 || white > 12000) return false; int a = dark(2, (int) (w * 0.12f)), z = dark((int) (w * 0.88f), w - 3); return a != 0 && z != 0 && a != z;
+    }
+    /** 1 / -1 if there is a dark pink / dark blue line from top to bottom between these columns. */
+    private int dark(int x0, int x1) {
+        for (int x = x0; x <= x1; x++) { int pink = 0, blue = 0, rows = 0; for (int y = (int) (h * 0.45f); y < h * 0.92f; y += 9) { rows++; int d = r(x, y) - g(x, y), v = b(x, y); if (v > 30 && v < 150) { if (d > 15) pink++; else if (d < -15) blue++; } } if (pink > rows * 0.6f) return 1; if (blue > rows * 0.6f) return -1; }
+        return 0;
     }
 
     // ---------- walls ----------
@@ -94,15 +107,19 @@ final class SignalEyes {
     private boolean blueBall(int x, int y) { int o = y * rs + x * ps, r = px[o] & 0xff, g = px[o + 1] & 0xff, b = px[o + 2] & 0xff; return b > 205 && r > 88 && r < 196 && g > 118 && b - r > 52; }
     private boolean of(int x, int y, boolean blue) { return blue ? blueBall(x, y) : pinkBall(x, y); }
 
+    private int[] sum = new int[4096];
     private void findBall() {
         float R = 17.5f * scale; int x0 = Math.round(wallL) + 3, x1 = Math.round(wallR) - 3; float cx = -1, cy = -1; boolean blue = false; int best = 0;
         // a coarse look: the place with the most pixels of one of the two ball colours in a box as big as the ball
-        int y0 = (int) (h * 0.36f), y1 = (int) (h * 0.84f); if (lastY > 0 && lost < 40) { y0 = (int) (lastY - 1.3f * R); y1 = (int) (lastY + 1.3f * R); }
-        int st = 4, cols = (x1 - x0) / st + 1, rowsN = (y1 - y0) / st + 1, box = Math.max(3, Math.round(2 * R / st) - 1);
-        for (int q = 0; q < 2; q++) {
-            int[][] I = new int[rowsN + 1][cols + 1];
-            for (int j = 0; j < rowsN; j++) { int run = 0, y = Math.min(h - 1, y0 + j * st); for (int i = 0; i < cols; i++) { if (of(x0 + i * st, y, q == 1)) run++; I[j + 1][i + 1] = I[j][i + 1] + run; } }
-            for (int j = 0; j + box <= rowsN; j++) for (int i = 0; i + box <= cols; i++) { int c = I[j + box][i + box] - I[j][i + box] - I[j + box][i] + I[j][i]; if (c > best) { best = c; cx = x0 + (i + (box - 1) / 2f) * st; cy = y0 + (j + (box - 1) / 2f) * st; blue = q == 1; } }
+        int st = 4, box = Math.max(3, Math.round(2 * R / st) - 1), xEnd = x1;
+        for (int pass = lost == 0 && lastX > 0 ? 0 : 1; pass < 2 && best < box * box * 0.55f; pass++) {
+            int xa = pass == 0 ? Math.max(x0, Math.round(lastX - 62 * scale)) : x0, xz = pass == 0 ? Math.min(xEnd, Math.round(lastX + 62 * scale)) : xEnd, y0 = (int) (h * 0.36f), y1 = (int) (h * 0.84f); if (lastY > 0 && lost < 40) { y0 = (int) (lastY - 1.3f * R); y1 = (int) (lastY + 1.3f * R); } best = 0;
+            int cols = (xz - xa) / st + 1, rowsN = (y1 - y0) / st + 1, W = cols + 1; if (sum.length < (rowsN + 1) * W) sum = new int[(rowsN + 1) * W * 2];
+            for (int q = 0; q < 2; q++) {
+                for (int i = 0; i < W; i++) sum[i] = 0;
+                for (int j = 0; j < rowsN; j++) { int run = 0, y = Math.min(h - 1, y0 + j * st), o = (j + 1) * W; sum[o] = 0; for (int i = 0; i < cols; i++) { if (of(xa + i * st, y, q == 1)) run++; sum[o + i + 1] = sum[o - W + i + 1] + run; } }
+                for (int j = 0; j + box <= rowsN; j++) for (int i = 0; i + box <= cols; i++) { int c = sum[(j + box) * W + i + box] - sum[j * W + i + box] - sum[(j + box) * W + i] + sum[j * W + i]; if (c > best) { best = c; cx = xa + (i + (box - 1) / 2f) * st; cy = y0 + (j + (box - 1) / 2f) * st; blue = q == 1; } }
+            }
         }
         if (best < box * box * 0.55f) { lost++; return; }
         // exact: middle of the coloured run in every row, then of the rows
