@@ -159,11 +159,16 @@ public class MainActivity extends Activity {
         root.addView(space2, 0, new LinearLayout.LayoutParams(1, 24));
         Button signal = new Button(this);
         signal.setText("Start Signal Drop Bot");
-        signal.setTextSize(24);
-        signal.setTextColor(android.graphics.Color.WHITE);
-        signal.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        signal.setTextSize(18);
         signal.setOnClickListener(v -> { mode = SignalService.class; begin(); });
         root.addView(signal, 0);
+        Button stay = new Button(this);
+        stay.setText("Start Stay In Bot");
+        stay.setTextSize(24);
+        stay.setTextColor(android.graphics.Color.WHITE);
+        stay.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        stay.setOnClickListener(v -> { mode = StayService.class; begin(); });
+        root.addView(stay, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -312,6 +317,10 @@ public class MainActivity extends Activity {
                 + "slides it to steer: it works out where the next platform will be when the ball comes down and moves "
                 + "the ball there. In the first half second it wiggles the ball a little to learn how it follows the "
                 + "finger. Don't touch the screen. Saves Download/trampbox_debug_….zip when a game ends.\n\n"
+                + "Stay In Bot\n"
+                + "Press START on the panel, then open Stay In (TRY GAME first, it's free) and tap Start. The bot puts the finger on the circle by "
+                + "itself and follows it, so don't touch the screen after that. It learns the path of the circle while it plays and moves the finger "
+                + "to where the circle is about to be. To end a round yourself press STOP. Saves Download/stay_debug_….zip.\n\n"
                 + "Signal Drop Bot (it was called Gap Drop Bot before)\n"
                 + "Press START on the panel first, then open TRY GAME (practice, free). The bot makes the first tap by itself; don't touch the screen after that. "
                 + "It knows the rules exactly (the game looks at each pair of ledges only at the moment they cross the middle of the ball), plans the zigzag "

@@ -53,6 +53,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".SignalService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".StayService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".PostService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".ToggleService" android:exported="false"
