@@ -11,11 +11,17 @@ import java.util.Locale;
  * everything that came in meanwhile. The first version took such taps for lost, sent them again, and the ninja ran into a branch. So now there is one
  * tap at a time: the next one goes out when the last one shows. A tap that doesn't show stays on the list, and while it is there only a side is
  * tapped that is right in both cases, whether the old tap still arrives or not. The speed follows the time bar: calm at first, quicker when needed.
+ *
+ * Two more rounds (247 and 268 points, both ended by the clock) showed: a tap that comes less than about 60 ms after the one before is sometimes not
+ * taken by the game (2 of 18; none of 490 with more distance). From 220 points on a full bar lasts only 0.55 s, so waiting 0.7 s for such a tap ends the
+ * round. Now the taps keep a safe distance (the bar needs one only every 110 ms at that speed), and a tap counts as lost as soon as the bar has visibly
+ * gone on without it for a moment: then the game is alive, has had its chance, and the tap is made again. While the game hangs the bar stands still.
  */
 final class NinjaBrain {
     static final int L = NinjaEyes.L, R = NinjaEyes.R, N = NinjaEyes.N, MAX = 1 << 13, M = MAX - 1;
     /** Measured in the log of the phone: what a cut gives back and how much of the bar runs off in a second. */
-    static final float REFILL = 0.20f, DRAIN0 = 0.08f, DRAIN1 = 0.0079f;
+    static final float REFILL = 0.20f, DRAIN0 = 0.08f, DRAIN1 = 0.0079f, DRAIN_TOP = 1.80f;      // from about 215 points on it doesn't get quicker any more
+    static final double SAFE = 0.070, QUICK = 0.063;                             // distance between two taps: normally at least, and when the bar gets low
 
     final NinjaEyes eyes = new NinjaEyes();
     int w, h;
@@ -30,6 +36,7 @@ final class NinjaBrain {
     int open = 0;                                                               // of these the ones that haven't shown yet
     private int ghosts = 0; private double ghostT = -9;                         // given up lately, but they may still come
     private final double[] at = new double[MAX], shown = new double[MAX], through = new double[MAX]; private final int[] piece = new int[MAX]; private final byte[] sideOf = new byte[MAX], openThen = new byte[MAX]; private final float[] barThen = new float[MAX];
+    private float barWas = -1, barDue = -1; float run = 0; private double barT; private int alive = 0; private boolean sureLost; int resent = 0;       // how fast the bar runs; what it did since the open tap should have shown
     double lastTap = -9, lat = 0.060; private int latN = 0, silent = 0;
     int hangs = 0, swallowed = 0, late = 0, extra = 0; double longest = 0; boolean odd;     // odd: something worth keeping pictures of
     float bar = 1, barLow = 1;
@@ -43,7 +50,7 @@ final class NinjaBrain {
     void note(double t, String s) { if (log.length() > 120000) log.replace(20000, 70000, "\n[...]\n"); log.append(String.format(Locale.US, "%.3f %s\n", t - since, s)); }
 
     void reset(double now) {
-        for (float[] v : vote) Arrays.fill(v, 0); top = pos = 0; lastUp = 0; points = 0; pointsT = lastRead = now; canRead = false; taps = open = ghosts = 0; ghostT = -9; lastTap = -9; silent = 0; hangs = swallowed = late = extra = 0; longest = 0; odd = false;
+        for (float[] v : vote) Arrays.fill(v, 0); top = pos = 0; lastUp = 0; points = 0; pointsT = lastRead = now; canRead = false; taps = open = ghosts = 0; ghostT = -9; lastTap = -9; silent = 0; hangs = swallowed = late = extra = resent = 0; longest = 0; odd = false; barWas = barDue = -1; run = 0; alive = 0; sureLost = false;
         bar = barLow = 1; phase = LOOK; since = now; startAt = 0; goneT = dimT = -1; nGo = 0; state = "looking for the bamboo…"; eyes.ok = false; frN = 0; Arrays.fill(shown, 0); Arrays.fill(through, 0);
     }
 
@@ -72,8 +79,20 @@ final class NinjaBrain {
         if (p >= 0) { canRead = true; lastRead = t; if (p > points) rise(p - points, t); }
         else if (t - lastRead > 0.4 && canRead) { canRead = false; odd = true; note(t, "can't read the points any more"); }
         align(t); if (!canRead && pos > points) rise(pos - points, t);
-        settle(t);
+        clock(t); settle(t);
     }
+    /** Watches the time bar: how fast it runs, and whether it has gone on although a tap is still open (then the game is alive and that tap is lost). */
+    private void clock(double t) {
+        double dt = t - barT; if (barWas > 0.05f && bar > 0.03f && bar < barWas && barWas < 0.985f && dt > 0.005 && dt < 0.06 && pointsT < barT) { float v = (float) ((barWas - bar) / dt); if (v < 6) run += 0.06f * (v - run); }
+        barWas = bar; barT = t; if (open == 0) { barDue = -1; alive = 0; return; }
+        int j = (taps - open + 1) & M; double due = Math.max(at[j], pointsT) + lat + 0.012; if (through[taps & M] > 0) due = Math.max(due, through[taps & M] + 0.020); else due = Math.max(due, lastTap + 0.25);
+        if (t < due) { barDue = -1; alive = 0; return; } if (barDue < 0) { barDue = bar; return; } alive++;
+        if (alive >= 3 && bar > 0.01f && barDue - bar > Math.max(0.008f, 0.038f * drain())) {
+            swallowed += open; odd = true; note(t, String.format(Locale.US, "chop %d not taken by the game (%.0f ms after the one before, bar went on from %.2f to %.2f): once more", points + 1, (at[j] - at[(j - 1) & M]) * 1000, barDue, bar)); forget(t); sureLost = true; resent++; barDue = -1; alive = 0;
+        }
+    }
+    /** What runs off the bar in a second: as seen, or as known from earlier rounds. */
+    private float drain() { float f = Math.min(DRAIN_TOP, DRAIN0 + DRAIN1 * points); return points > 40 && run > 0.6f * f && run < 1.7f * f ? Math.max(run, 0.8f * f) : f; }
     /** The pieces from i on, for the log. */
     String tree(int i) { StringBuilder s = new StringBuilder(); for (int k = i; k < top && k < i + 12; k++) { int d = side(k); s.append(d < 0 ? '?' : "-LR".charAt(d)); } return s.toString(); }
 
@@ -104,7 +123,7 @@ final class NinjaBrain {
             if (d == 1 && open == 0 && took > 0.005 && took < 0.15) { latN++; lat += (took - lat) / Math.min(latN + 1, 12); }
             if (took > 0.2) { hangs++; odd = true; note(t, String.format(Locale.US, "the game took %.0f ms for chop %d (%d more on their way, time bar %.2f)", took * 1000, points + k + 1, open, bar)); }
         }
-        points += d; pointsT = t; silent = 0;
+        points += d; pointsT = t; silent = 0; sureLost = false;
     }
     /** Gives up on taps that can't come any more: the game has gone on for a while without them, or nothing at all has happened for very long. */
     private void settle(double t) {
@@ -114,13 +133,13 @@ final class NinjaBrain {
     }
     private void forget(double t) { ghosts = open; ghostT = t; open = 0; }
 
-    private void over(double t, String why) { phase = OVER; state = "over"; note(t, String.format(Locale.US, "OVER at %d points: %s. %d taps, usual answer %.0f ms, longest %.0f ms, %d hangs, %d swallowed, %d late, %d extra taps, bar low %.2f; tree %s, last picture %s", points, why, taps, lat * 1000, longest * 1000, hangs, swallowed, late, extra, barLow, tree(points), shown())); }
+    private void over(double t, String why) { phase = OVER; state = "over"; note(t, String.format(Locale.US, "OVER at %d points: %s. %d taps, usual answer %.0f ms, longest %.0f ms, %d hangs, %d swallowed (%d made again), %d late, %d extra taps, bar low %.2f, runs %.2f a second; tree %s, last picture %s", points, why, taps, lat * 1000, longest * 1000, hangs, swallowed, resent, late, extra, barLow, run, tree(points), shown())); }
 
     // ---------- what to tap next ----------
-    /** Seconds between two chops: as calm as the time bar allows. */
+    /** Seconds between two chops: as calm as the time bar allows, and never so close that the game may miss one. */
     private double pace() {
-        double need = REFILL / (DRAIN0 + DRAIN1 * points);                      // with this the bar stays where it is
-        return bar > 0.78f ? Math.min(0.130, 0.6 * need) : bar > 0.6f ? Math.min(0.100, 0.4 * need) : 0;
+        double need = REFILL / drain();                                         // with this the bar stays where it is
+        return bar > 0.70f ? Math.max(SAFE, Math.min(0.130, 0.72 * need)) : bar > 0.45f ? Math.max(SAFE, Math.min(0.110, 0.55 * need)) : QUICK;
     }
     /** A side that is right for all pieces from a to b, 0 if there is none. If both are, the one that will be needed next. */
     private int pick(int a, int b) {
@@ -133,12 +152,14 @@ final class NinjaBrain {
         nGo = 0; waitMs = 0;
         if (phase == READY && now >= startAt) { int s = side(1); go[nGo++] = s == L ? R : L; goPiece = 1; return nGo; }
         if (phase != PLAY) return 0;
-        int maybe = open; if (open == 0) { double left = pace() - (now - lastTap); if (left > 0.007) return 0; waitMs = Math.max(0, (int) Math.round(left * 1000)); if (now - ghostT < 0.25) maybe = ghosts; }
+        int maybe = open; if (open == 0) { double left = pace() - (now - lastTap); if (left > 0.007) return 0; waitMs = Math.max(0, (int) Math.round(left * 1000)); if (now - ghostT < 0.25 && !sureLost) maybe = ghosts; }
         else {
             // The last tap doesn't show. Mostly the game just hangs, then only waiting helps. If it takes too long: one more, if it is right in both cases.
             if (open >= 2 || now - Math.max(lastTap, pointsT) < 0.7) return 0;
         }
-        int s = pick(points + 1, points + 1 + maybe); if (s == 0) return 0;
+        int s; if (sureLost && open == 0) {                                     // the last tap was not taken: at once a side that is right even if it still comes; without such a side only when time gets short
+            s = pick(points + 1, points + 2); if (s == 0 && (now - lastTap > 0.90 || bar < 0.32f * drain() + 0.02f)) s = pick(points + 1, points + 1);
+        } else s = pick(points + 1, points + 1 + maybe); if (s == 0) return 0;
         go[nGo++] = s; goPiece = points + 1 + open; return nGo;
     }
     /** The tap has gone out at time t0. */

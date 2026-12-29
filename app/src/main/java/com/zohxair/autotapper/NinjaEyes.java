@@ -117,6 +117,8 @@ final class NinjaEyes {
 
     private int barY = -1; private float gameTop;
     private boolean green(int x, int y) { int r = px(x, y, 0), g = px(x, y, 1), c = px(x, y, 2); return g * mul > 130 && r * mul < 112 && c * mul < 112 && (g - r) * mul > 55; }
+    /** The full part of the bar: green, then yellow, orange and red. The empty part lets the dark tree shine through, but never so bright. */
+    private boolean full(int x, int y) { int r = px(x, y, 0), g = px(x, y, 1), c = px(x, y, 2), m = Math.max(r, g); return m > 146 && c < 118 && m - c > 58; }
     /** Finds the rows of the time bar and what it hides. */
     private void findBar() {
         int y0 = (int) (0.22f * h), y1 = (int) (0.38f * h), a = -1, b = -1; hideTop = hideFoot = -9; barY = -1;
@@ -126,7 +128,7 @@ final class NinjaEyes {
     private int barL; private float scoreTop() { return barY > 0 ? hideFoot + 5 : 0.32f * h; }
     private void timeBar() {
         if (barY < 0) { findBar(); if (barY < 0) return; }
-        int x = barL + 2, gap = 0; float end = barL; while (x < barL + barFull + 6 && x < w && gap < 4) { if (green(x, barY)) { end = x + 1; gap = 0; } else gap++; x++; }
+        int x = barL + 2, gap = 0; float end = barL; while (x < barL + barFull + 6 && x < w && gap < 4) { if (full(x, barY)) { end = x + 1; gap = 0; } else gap++; x++; }
         bar = Math.max(0, Math.min(1, (end - barL) / barFull));
     }
 
@@ -136,7 +138,7 @@ final class NinjaEyes {
     static boolean blind = false;                   // for tests
     int points(int a, int b) {
         if (blind) return -1;
-        int x0 = (int) (0.22f * w), x1 = (int) (0.78f * w), y0 = Math.round(scoreTop()), y1 = Math.min(h, Math.round(y0 + 0.085f * h)), iw = x1 - x0, ih = y1 - y0; if (ink.length < iw * ih) ink = new float[iw * ih]; good = second = 0;
+        int x0 = (int) ((b < 990 ? 0.22f : 0.12f) * w), x1 = (int) ((b < 990 ? 0.78f : 0.88f) * w), y0 = Math.round(scoreTop()), y1 = Math.min(h, Math.round(y0 + 0.085f * h)), iw = x1 - x0, ih = y1 - y0; if (ink.length < iw * ih) ink = new float[iw * ih]; good = second = 0;
         int k = 0; for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { int o = y * rs + x * ps, m = Math.min(buf[o] & 0xff, Math.min(buf[o + 1] & 0xff, buf[o + 2] & 0xff)); ink[k++] = m <= 178 ? 0 : m >= 246 ? 1 : (m - 178) / 68f; }
         if (!digits.take(ink, iw, ih)) return -1; float tall = digits.foot - digits.top; if (tall < 0.025f * h || tall > 0.075f * h) return -1;
         int n = digits.read(Math.max(0, a), b, 1); good = digits.good; second = digits.second; return good > 0.80f ? n : -1;
