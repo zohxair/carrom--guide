@@ -85,12 +85,6 @@ public class MainActivity extends Activity {
         arrow.setOnClickListener(v -> { mode = ArrowService.class; begin(); });
         root.addView(arrow);
 
-        Button post = new Button(this);
-        post.setText("Start Postmark Pop Bot");
-        post.setTextSize(18);
-        post.setOnClickListener(v -> { mode = PostService.class; begin(); });
-        root.addView(post);
-
         Button toggle = new Button(this);
         toggle.setText("Start Toggle Bot");
         toggle.setTextSize(18);
@@ -164,11 +158,16 @@ public class MainActivity extends Activity {
         root.addView(signal, 0);
         Button stay = new Button(this);
         stay.setText("Start Stay In Bot");
-        stay.setTextSize(24);
-        stay.setTextColor(android.graphics.Color.WHITE);
-        stay.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        stay.setTextSize(18);
         stay.setOnClickListener(v -> { mode = StayService.class; begin(); });
         root.addView(stay, 0);
+        Button post = new Button(this);
+        post.setText("Start Postmark Pop Bot");
+        post.setTextSize(24);
+        post.setTextColor(android.graphics.Color.WHITE);
+        post.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        post.setOnClickListener(v -> { mode = PostService.class; begin(); });
+        root.addView(post, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -306,9 +305,9 @@ public class MainActivity extends Activity {
                 + "shoots only into a free spot, packed next to the others so the wall fits as many as possible. The "
                 + "shot is timed to the millisecond and it corrects itself from where each arrow lands.\n\n"
                 + "Postmark Pop Bot\n"
-                + "Open Postmark Pop, tap START on the panel, then start the game. It watches the stamp and the "
-                + "envelopes, works out when the next seal will be under the stamp and taps exactly then (it times "
-                + "its own tap delay from when the stamp drops). Bombs are left alone.\n\n"
+                + "Press START on the panel, then open Postmark Pop (TRY GAME first, it's free) and tap Start. The bot makes the first tap by itself. "
+                + "It only stamps what really has the ring of a seal around it, right in the middle (PERFECT, 2 points), and lets bombs pass. After "
+                + "every stamp it looks where the print is and corrects its timing. Saves Download/postmark_debug_….zip.\n\n"
                 + "Toggle Bot\n"
                 + "Open Toggle, tap START on the panel, then start the game. Each time a switch appears it swipes the "
                 + "knob straight to the other end (one fast swipe, then on to the next one).\n\n"

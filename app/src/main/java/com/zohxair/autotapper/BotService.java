@@ -56,6 +56,8 @@ abstract class BotService extends Service {
     double recordEvery() { return 0.12; }
     /** For games that hang when the phone has too much to do: 60 pictures a second instead of 120, and the panel changes less often. */
     boolean calm() { return false; }
+    /** The panel changes less often; for games in which something moves all the time anyway. */
+    boolean quiet() { return calm(); }
     /** The bot has been stopped: a finger that is still down has to be lifted. */
     void lift() { }
 
@@ -100,7 +102,7 @@ abstract class BotService extends Service {
             if (resetReq) { resetReq = false; recN = recPos = 0; recStart = ft; lastRec = 0; kept.clear(); keepNext = 0; begin(tn); }
             int[] q = rows(); int a = q == null ? 0 : Math.min(n, Math.max(0, q[0]) * rs), b = q == null ? n : Math.min(n, (q[1] + 1) * rs); buf.position(a); buf.get(px, a, b - a);
             long c0 = System.nanoTime(); picture(px, rs, ps, tn, c0 / 1e9); msFrame += 0.05f * ((System.nanoTime() - c0) / 1e6f - msFrame);
-            boolean end = over(); if (SystemClock.uptimeMillis() - lastUi >= (calm() ? 500 : 150)) post("v" + VERSION + " · " + line());
+            boolean end = over(); if (SystemClock.uptimeMillis() - lastUi >= (quiet() ? 500 : 150)) post("v" + VERSION + " · " + line());
             if (end || tn - lastRec >= recordEvery()) { lastRec = tn; if (a > 0) { buf.position(0); buf.get(px, 0, a); } if (b < n) { buf.position(b); buf.get(px, b, n - b); } record(ft); }
             if (end && running) { running = false; lift(); final String msg = "v" + VERSION + " · " + result() + "\n(details saved in Download/" + tag() + "_debug)"; save("round over"); main.post(() -> { buttons(); status.setText(msg); }); }
         } finally { img.close(); }
@@ -162,7 +164,7 @@ abstract class BotService extends Service {
     private void blink(long t) {
         if (!running || dot == null) { beating = false; return; }
         dot.setBackgroundColor((tick++ & 1) == 0 ? Color.rgb(60, 60, 60) : Color.rgb(70, 70, 70));
-        if (calm()) main.postDelayed(() -> blink(0), 60); else android.view.Choreographer.getInstance().postFrameCallback(this::blink);
+        if (quiet()) main.postDelayed(() -> blink(0), 60); else android.view.Choreographer.getInstance().postFrameCallback(this::blink);
     }
     /** Asks for the quickest screen mode, or for the one closest to 60 pictures a second. */
     private void preferRefresh(WindowManager.LayoutParams lp) {
