@@ -163,11 +163,16 @@ public class MainActivity extends Activity {
         root.addView(stay, 0);
         Button post = new Button(this);
         post.setText("Start Postmark Pop Bot");
-        post.setTextSize(24);
-        post.setTextColor(android.graphics.Color.WHITE);
-        post.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        post.setTextSize(18);
         post.setOnClickListener(v -> { mode = PostService.class; begin(); });
         root.addView(post, 0);
+        Button bouncy = new Button(this);
+        bouncy.setText("Start Bouncy Bot");
+        bouncy.setTextSize(24);
+        bouncy.setTextColor(android.graphics.Color.WHITE);
+        bouncy.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        bouncy.setOnClickListener(v -> { mode = BouncyService.class; begin(); });
+        root.addView(bouncy, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -304,6 +309,10 @@ public class MainActivity extends Activity {
                 + "Open Arrow Wall, tap START on the panel, then start. It keeps track of every arrow in the wall and "
                 + "shoots only into a free spot, packed next to the others so the wall fits as many as possible. The "
                 + "shot is timed to the millisecond and it corrects itself from where each arrow lands.\n\n"
+                + "Bouncy Bot\n"
+                + "Press START on the panel, then open Bouncy (TRY GAME first, it's free) and tap Start. The bot makes the first touch by itself, then keep "
+                + "your fingers off. It follows the ball, works out where it comes down and draws a line there half a second before, with the red middle "
+                + "right under the ball. If a line doesn't show up, it draws it again. Saves Download/bouncy_debug_….zip.\n\n"
                 + "Postmark Pop Bot\n"
                 + "Press START on the panel, then open Postmark Pop (TRY GAME first, it's free) and tap Start. The bot makes the first tap by itself. "
                 + "It only stamps what really has the ring of a seal around it, right in the middle (PERFECT, 2 points), and lets bombs pass. After "

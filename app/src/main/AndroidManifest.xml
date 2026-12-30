@@ -57,6 +57,8 @@
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".PostService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".BouncyService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <service android:name=".ToggleService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".TrampService" android:exported="false"
