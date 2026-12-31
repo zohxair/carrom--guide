@@ -168,11 +168,16 @@ public class MainActivity extends Activity {
         root.addView(post, 0);
         Button bouncy = new Button(this);
         bouncy.setText("Start Bouncy Bot");
-        bouncy.setTextSize(24);
-        bouncy.setTextColor(android.graphics.Color.WHITE);
-        bouncy.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        bouncy.setTextSize(18);
         bouncy.setOnClickListener(v -> { mode = BouncyService.class; begin(); });
         root.addView(bouncy, 0);
+        Button magnet = new Button(this);
+        magnet.setText("Start Magnet Bot");
+        magnet.setTextSize(24);
+        magnet.setTextColor(android.graphics.Color.WHITE);
+        magnet.setBackgroundColor(android.graphics.Color.rgb(30, 140, 70));
+        magnet.setOnClickListener(v -> { mode = MagnetService.class; begin(); });
+        root.addView(magnet, 0);
 
         Button doble = new Button(this);
         doble.setText("Start Doble Bot");
@@ -309,6 +314,10 @@ public class MainActivity extends Activity {
                 + "Open Arrow Wall, tap START on the panel, then start. It keeps track of every arrow in the wall and "
                 + "shoots only into a free spot, packed next to the others so the wall fits as many as possible. The "
                 + "shot is timed to the millisecond and it corrects itself from where each arrow lands.\n\n"
+                + "Magnet Bot (red magnet, nuts, blue magnets)\n"
+                + "Press START on the panel, then open the game (TRY GAME first, it's free) and tap Start. The bot takes the red magnet by itself, so keep "
+                + "your fingers off. It fetches nut after nut, keeps the tail away from the blue magnets, and plays it safe when the tail is long and the "
+                + "time is nearly up. Saves Download/magnet_debug_….zip.\n\n"
                 + "Bouncy Bot\n"
                 + "Press START on the panel, then open Bouncy (TRY GAME first, it's free) and tap Start. The bot makes the first touch by itself, then keep "
                 + "your fingers off. It follows the ball, works out where it comes down and draws a line there half a second before, with the red middle "
